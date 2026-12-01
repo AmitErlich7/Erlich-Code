@@ -251,7 +251,7 @@ def test_a_follow_up_sends_the_file_as_it_is_now(tmp_path, typed, openrouter):
     typed("write it", "change it")
     fake = replying(openrouter, "```python\nprint('first')\n```")
 
-    run(tmp_path, fake, "--model", "vendor/model")
+    run(tmp_path, fake, "--model", "vendor/model", "--whole-file")
 
     assert user_message(fake, 0) == "write it"
     assert "print('first')" in user_message(fake, 1)
@@ -265,7 +265,7 @@ def test_fences_a_file_that_contains_backticks(tmp_path, typed, openrouter):
     typed("change it")
     fake = openrouter()
 
-    run(tmp_path, fake, "--model", "vendor/model")
+    run(tmp_path, fake, "--model", "vendor/model", "--whole-file")
 
     assert '````\ndoc = """\n```\n"""\n````' in user_message(fake, 0)
 
@@ -288,7 +288,7 @@ def test_does_not_send_a_file_it_cannot_read(tmp_path, capsys, typed, openrouter
     typed("change it")
     fake = openrouter()
 
-    run(tmp_path, fake, "--model", "vendor/model")
+    run(tmp_path, fake, "--model", "vendor/model", "--whole-file")
 
     assert "Could not read" in capsys.readouterr().err
     assert fake.requests == []

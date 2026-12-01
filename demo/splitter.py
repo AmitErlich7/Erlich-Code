@@ -29,6 +29,9 @@ def main():
     total = sum(paid.values())
     share = total / n
 
+    print(f"Total: {total:.2f}")
+    print(f"Share: {share:.2f}")
+
     # Compute net balance: positive = owed money, negative = owes money
     net = {}
     for person in persons:

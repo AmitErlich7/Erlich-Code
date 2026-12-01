@@ -7,21 +7,18 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from erlich_code.agent import run_agent
 from erlich_code.compare import compare
-from erlich_code.files import (
-    extract_code,
-    extract_diff,
-    is_plain_python_name,
-    write_file,
-)
+from erlich_code.files import extract_code, is_plain_python_name, write_file
 from erlich_code.openrouter import OpenRouterError, list_models, send
-from erlich_code.patch import PatchError, apply_patch, patched
 from erlich_code.picker import parse_models, pick_model
 from erlich_code.prompts import as_text, build_messages
+from erlich_code.tools import Tools
 
 NAME = "Erlich Code"
 KEY_VARIABLE = "OPENROUTER_API_KEY"
 EXIT_WORDS = {"exit", "quit"}
+DEFAULT_MAX_CALLS = 8
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
@@ -33,6 +30,13 @@ def read_api_key():
     # dotenv_values does not export the key, so child processes never inherit it
     values = dotenv_values(ENV_FILE, encoding="utf-8-sig")
     return (values.get(KEY_VARIABLE) or "").strip()
+
+
+def positive_int(text):
+    value = int(text) if text.isdecimal() else 0
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be a whole number, 1 or more")
+    return value
 
 
 def build_parser():
@@ -58,7 +62,18 @@ def build_parser():
     parser.add_argument(
         "--whole-file",
         action="store_true",
-        help="Change files by replacing them whole instead of applying a diff.",
+        help="Change files by replacing them whole instead of using tools.",
+    )
+    parser.add_argument(
+        "--auto",
+        action="store_true",
+        help="Apply the model's diffs without asking. They are still shown.",
+    )
+    parser.add_argument(
+        "--max-calls",
+        type=positive_int,
+        default=DEFAULT_MAX_CALLS,
+        help=f"Most model calls per request (default: {DEFAULT_MAX_CALLS}).",
     )
     parser.add_argument(
         "--compare",
@@ -84,20 +99,24 @@ def choose_model(transport=None):
     return pick_model(models)
 
 
-def handle_request(api_key, model, target, request, whole_file, transport=None):
-    """Create or change the file as requested, or report why not."""
-    original = current = None
+def handle_request(api_key, model, target, request, args, transport=None):
+    """Change an existing file with tools, or write a whole file."""
+    if target.exists() and not args.whole_file:
+        tools = Tools(target.parent, approver(args.auto))
+        run_agent(
+            api_key, model, target.name, request, tools, args.max_calls, transport
+        )
+        return
+
+    current = None
     if target.exists():
         try:
-            original = target.read_bytes()
-            current = as_text(original)
+            current = as_text(target.read_bytes())
         except (OSError, UnicodeDecodeError) as error:
             print(f"Could not read {target}: {error}", file=sys.stderr)
             return
 
-    # A new file has nothing to diff against, so it always arrives whole
-    use_diff = original is not None and not whole_file
-    messages = build_messages(target.name, current, request, use_diff)
+    messages = build_messages(target.name, current, request, use_diff=False)
     try:
         reply = send(api_key, model, messages, transport=transport)
     except OpenRouterError as error:
@@ -105,10 +124,7 @@ def handle_request(api_key, model, target, request, whole_file, transport=None):
         return
 
     print(f"Model call: {reply.summary()}")
-    if use_diff:
-        apply_reply(target, original, reply.text)
-    else:
-        save_reply(target, reply.text)
+    save_reply(target, reply.text)
 
 
 def save_reply(target, reply):
@@ -131,35 +147,21 @@ def save_reply(target, reply):
     print(f"Wrote {target} ({len(code.splitlines())} lines)")
 
 
-def apply_reply(target, original, reply):
-    """Preview the diff from the reply and apply it if the user approves."""
-    diff = extract_diff(reply)
-    if diff is None:
-        print(reply)
-        print("Not applied: the reply holds no single diff.", file=sys.stderr)
-        return
+def approver(auto):
+    """The approval step: show the diff and, unless auto, ask the user."""
 
-    print(diff, end="")
-    try:
-        # Try it on a copy first, so a bad patch is never offered for approval
-        patched(target.name, original, diff)
-        if not approved(f"Apply this change to {target.name}? [y/N] "):
-            print("Not applied. The file is unchanged.")
-            return
-        apply_patch(target, original, diff)
-    except (PatchError, OSError) as error:
-        print(f"{error}\nThe file was left as it was.", file=sys.stderr)
-        return
+    def approve(path, diff):
+        print(diff, end="" if diff.endswith(chr(10)) else chr(10))
+        if auto:
+            return True
+        try:
+            answer = input(f"Apply this change to {path}? [y/N] ")
+        except (KeyboardInterrupt, EOFError):
+            print()
+            return False
+        return answer.strip().lower() in {"y", "yes"}
 
-    print(f"Applied the change to {target}")
-
-
-def approved(question):
-    try:
-        return input(question).strip().lower() in {"y", "yes"}
-    except (KeyboardInterrupt, EOFError):
-        print()
-        return False
+    return approve
 
 
 def comparison_problem(workspace, target, check):
@@ -234,5 +236,5 @@ def main(argv=None, transport=None):
             break
         if not request or request.lower() in EXIT_WORDS:
             break
-        handle_request(api_key, model, target, request, args.whole_file, transport)
+        handle_request(api_key, model, target, request, args, transport)
     return 0

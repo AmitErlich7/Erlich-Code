@@ -23,6 +23,9 @@ class Reply:
     seconds: float
     output_tokens: int | None
     cost: float | None
+    # The model's message as received, and any tool calls it asked for
+    message: dict | None = None
+    tool_calls: tuple = ()
 
     def summary(self):
         if self.output_tokens is None:
@@ -40,15 +43,18 @@ def number(value, kinds):
     return value
 
 
-def send(api_key, model, messages, transport=None):
+def send(api_key, model, messages, transport=None, tools=None):
     """Send the messages to the model and return its Reply."""
+    payload = {"model": model, "messages": messages}
+    if tools:
+        payload["tools"] = tools
     started = perf_counter()
     try:
         with httpx.Client(transport=transport, timeout=TIMEOUT_SECONDS) as client:
             response = client.post(
                 URL,
                 headers={"Authorization": f"Bearer {api_key}"},
-                json={"model": model, "messages": messages},
+                json=payload,
             )
     except httpx.HTTPError as error:
         raise OpenRouterError(f"Could not reach OpenRouter: {error}") from error
@@ -67,17 +73,21 @@ def send(api_key, model, messages, transport=None):
         raise OpenRouterError(f"OpenRouter error {response.status_code}: {detail}")
 
     try:
-        content = body["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError):
-        content = None
-    if not content:
+        message = body["choices"][0]["message"]
+        content = message.get("content")
+        tool_calls = (message.get("tool_calls") or []) if tools else []
+    except (KeyError, IndexError, TypeError, AttributeError):
+        message, content, tool_calls = None, None, []
+    if not content and not tool_calls:
         raise OpenRouterError("OpenRouter sent no reply text.")
 
     usage = body.get("usage")
     if not isinstance(usage, dict):
         usage = {}
     return Reply(
-        text=content,
+        text=content or "",
+        message=message,
+        tool_calls=tuple(tool_calls),
         seconds=seconds,
         output_tokens=number(usage.get("completion_tokens"), int),
         cost=number(usage.get("cost"), (int, float)),

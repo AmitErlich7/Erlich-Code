@@ -1,0 +1,90 @@
+"""The tool loop: call the model, run what it asks for, send back the results."""
+
+import json
+import sys
+
+from erlich_code.openrouter import OpenRouterError, send
+from erlich_code.tools import DEFINITIONS
+
+INSTRUCTIONS = (
+    "You are a coding assistant working in a project folder. The file to work "
+    "on is {name}. Use read_file to see it and apply_diff to change it. In a "
+    "diff, start with '--- a/{name}' and '+++ b/{name}', give correct @@ line "
+    "numbers and counts, keep 3 unchanged lines around each change, and start "
+    "every unchanged line with a space. When the work is done, reply with a "
+    "short summary and no tool call."
+)
+
+
+def parse_call(call):
+    """The (id, name, arguments) of a tool call, or None if it is unusable."""
+    try:
+        call_id = call["id"]
+        name = call["function"]["name"]
+        arguments = call["function"].get("arguments") or ""
+    except (KeyError, TypeError, AttributeError):
+        return None
+    if not isinstance(call_id, str) or not isinstance(name, str):
+        return None
+    return call_id, name, arguments
+
+
+def describe(name, arguments):
+    """One line saying what the model asked for."""
+    try:
+        path = json.loads(arguments)["path"]
+    except (TypeError, ValueError, KeyError):
+        path = "?"
+    return f"Tool: {name}({path!s})"
+
+
+def converse(api_key, model, messages, tools, max_calls, transport):
+    """Run the loop. Return (calls made, changes applied, why it stopped)."""
+    calls = changes = 0
+    while calls < max_calls:
+        calls += 1
+        try:
+            reply = send(
+                api_key, model, messages, transport=transport, tools=DEFINITIONS
+            )
+        except OpenRouterError as error:
+            print(error, file=sys.stderr)
+            return calls, changes, "a model call failed"
+        print(f"Model call {calls}: {reply.summary()}")
+        if reply.text:
+            print(reply.text)
+
+        if not reply.tool_calls:
+            return calls, changes, "the model finished"
+        requested = [parse_call(call) for call in reply.tool_calls]
+        if None in requested:
+            return calls, changes, "the model sent an unusable tool call"
+
+        # The model's request goes back first, then one result for each call ID
+        messages.append(reply.message)
+        for call_id, name, arguments in requested:
+            print(describe(name, arguments))
+            result = tools.run(name, arguments)
+            if result.startswith("Applied"):
+                changes += 1
+            if name != "read_file" or result.startswith("Error:"):
+                print(result)
+            messages.append(
+                {"role": "tool", "tool_call_id": call_id, "content": result}
+            )
+
+    return calls, changes, "reached the call limit"
+
+
+def run_agent(api_key, model, filename, request, tools, max_calls, transport=None):
+    """Carry out one request with the tools, then report how it went."""
+    messages = [
+        {"role": "system", "content": INSTRUCTIONS.format(name=filename)},
+        {"role": "user", "content": request},
+    ]
+    print(f"Call limit: {max_calls}")
+    calls, changes, reason = converse(
+        api_key, model, messages, tools, max_calls, transport
+    )
+    print(f"Model calls: {calls} of {max_calls}. Changes applied: {changes}.")
+    print(f"Stopped: {reason}.")
