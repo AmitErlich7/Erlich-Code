@@ -17,7 +17,7 @@ class FakeOpenRouter(httpx.MockTransport):
     def __init__(self, status=200, body=None, text=None, error=None):
         self.requests = []
         if body is None:
-            body = {"choices": [{"message": {"content": "fake reply"}}]}
+            body = {"choices": [{"message": {"content": "```python\nfake reply\n```"}}]}
 
         def handle(request):
             self.requests.append(request)

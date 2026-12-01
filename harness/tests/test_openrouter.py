@@ -14,7 +14,7 @@ def test_sends_model_messages_and_key(openrouter):
     reply = send("secret", "vendor/model", MESSAGES, transport=fake)
 
     request = fake.requests[0]
-    assert reply == "fake reply"
+    assert reply == "```python\nfake reply\n```"
     assert str(request.url) == "https://openrouter.ai/api/v1/chat/completions"
     assert request.headers["Authorization"] == "Bearer secret"
     assert json.loads(request.content) == {

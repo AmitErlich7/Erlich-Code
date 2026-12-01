@@ -23,9 +23,7 @@ def test_shows_name_model_and_workspace(tmp_path, capsys, typed, openrouter):
     assert f"Workspace: {tmp_path.resolve()}" in out
 
 
-def test_sends_the_typed_request_and_prints_the_reply(
-    tmp_path, capsys, typed, openrouter
-):
+def test_sends_instructions_and_the_typed_request(tmp_path, typed, openrouter):
     typed("  write a splitter  ")
     fake = openrouter()
 
@@ -33,8 +31,10 @@ def test_sends_the_typed_request_and_prints_the_reply(
 
     sent = json.loads(fake.requests[0].content)
     assert code == 0
-    assert sent["messages"] == [{"role": "user", "content": "write a splitter"}]
-    assert "fake reply" in capsys.readouterr().out
+    system, user = sent["messages"]
+    assert system["role"] == "system"
+    assert "main.py" in system["content"]
+    assert user == {"role": "user", "content": "write a splitter"}
     assert len(fake.requests) == 1
 
 
@@ -159,4 +159,68 @@ def test_ignores_an_env_file_in_the_workspace(
     code = main(["--model", "vendor/model"], transport=fake)
 
     assert code == 2
+    assert fake.requests == []
+
+
+def replying(openrouter, content):
+    return openrouter(body={"choices": [{"message": {"content": content}}]})
+
+
+def test_writes_the_reply_to_one_file(tmp_path, capsys, typed, openrouter):
+    typed("write a splitter")
+    fake = replying(openrouter, "```python\nprint('split')\n```")
+
+    code = run(tmp_path, fake, "--model", "vendor/model", "--file", "splitter.py")
+
+    assert code == 0
+    assert (tmp_path / "splitter.py").read_bytes() == b"print('split')\n"
+    assert [path.name for path in tmp_path.iterdir()] == ["splitter.py"]
+    assert f"Wrote {tmp_path.resolve() / 'splitter.py'}" in capsys.readouterr().out
+
+
+def test_file_is_named_main_py_by_default(tmp_path, typed, openrouter):
+    typed("write a splitter")
+
+    run(tmp_path, openrouter(), "--model", "vendor/model")
+
+    assert (tmp_path / "main.py").exists()
+
+
+def test_writes_nothing_when_the_reply_has_no_code(
+    tmp_path, capsys, typed, openrouter
+):
+    typed("write a splitter")
+    fake = replying(openrouter, "I cannot help with that.")
+
+    code = run(tmp_path, fake, "--model", "vendor/model")
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "I cannot help with that." in captured.out
+    assert "No file written" in captured.err
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["../out.py", "sub/out.py", ".env", "notes.txt"])
+def test_rejects_a_file_name_that_is_not_a_plain_python_file(
+    tmp_path, capsys, openrouter, name
+):
+    fake = openrouter()
+
+    code = run(tmp_path, fake, "--model", "vendor/model", "--file", name)
+
+    assert code == 2
+    assert "plain .py file name" in capsys.readouterr().err
+    assert fake.requests == []
+
+
+def test_does_not_overwrite_an_existing_file(tmp_path, capsys, openrouter):
+    (tmp_path / "main.py").write_text("keep me", encoding="utf-8")
+    fake = openrouter()
+
+    code = run(tmp_path, fake, "--model", "vendor/model")
+
+    assert code == 2
+    assert "already exists" in capsys.readouterr().err
+    assert (tmp_path / "main.py").read_text(encoding="utf-8") == "keep me"
     assert fake.requests == []

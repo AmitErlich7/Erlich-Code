@@ -7,11 +7,17 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from erlich_code.files import extract_code, is_plain_python_name, write_new_file
 from erlich_code.openrouter import OpenRouterError, send
 
 NAME = "Erlich Code"
 KEY_VARIABLE = "OPENROUTER_API_KEY"
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+INSTRUCTIONS = (
+    "You write one Python source file named {name}. Reply with the entire file "
+    "inside a single fenced code block. Unless asked otherwise, use only the "
+    "standard library."
+)
 
 
 def read_api_key():
@@ -39,6 +45,11 @@ def build_parser():
         default=".",
         help="Project folder to work in (default: the current folder).",
     )
+    parser.add_argument(
+        "--file",
+        default="main.py",
+        help="Name of the file to create in the workspace (default: main.py).",
+    )
     return parser
 
 
@@ -48,6 +59,15 @@ def main(argv=None, transport=None):
     workspace = Path(args.workspace).resolve()
     if not workspace.is_dir():
         print(f"Workspace is not a folder: {workspace}", file=sys.stderr)
+        return 2
+
+    # Check the target before spending a model call on it
+    if not is_plain_python_name(args.file):
+        print(f"--file must be a plain .py file name: {args.file}", file=sys.stderr)
+        return 2
+    target = workspace / args.file
+    if target.exists():
+        print(f"{target} already exists. It was left unchanged.", file=sys.stderr)
         return 2
 
     print(f"=== {NAME} ===")
@@ -69,12 +89,30 @@ def main(argv=None, transport=None):
         print("No request typed.", file=sys.stderr)
         return 2
 
-    messages = [{"role": "user", "content": request}]
+    messages = [
+        {"role": "system", "content": INSTRUCTIONS.format(name=args.file)},
+        {"role": "user", "content": request},
+    ]
     try:
         reply = send(api_key, model, messages, transport=transport)
     except OpenRouterError as error:
         print(error, file=sys.stderr)
         return 1
 
-    print(reply)
+    code = extract_code(reply)
+    if code is None:
+        print(reply)
+        print(
+            "No file written: the reply needs exactly one complete code block.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        write_new_file(target, code)
+    except OSError as error:
+        print(f"No file written: {error}", file=sys.stderr)
+        return 1
+
+    print(f"Wrote {target} ({len(code.splitlines())} lines)")
     return 0
