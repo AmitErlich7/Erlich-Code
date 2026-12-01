@@ -7,34 +7,22 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from erlich_code.compare import compare
 from erlich_code.files import (
     extract_code,
     extract_diff,
-    fenced,
     is_plain_python_name,
     write_file,
 )
 from erlich_code.openrouter import OpenRouterError, list_models, send
 from erlich_code.patch import PatchError, apply_patch, patched
 from erlich_code.picker import parse_models, pick_model
+from erlich_code.prompts import as_text, build_messages
 
 NAME = "Erlich Code"
 KEY_VARIABLE = "OPENROUTER_API_KEY"
 EXIT_WORDS = {"exit", "quit"}
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
-INSTRUCTIONS = (
-    "You write one Python source file named {name}. Reply with the entire file "
-    "inside a single fenced code block. Unless asked otherwise, use only the "
-    "standard library."
-)
-DIFF_INSTRUCTIONS = (
-    "You change one Python source file named {name}. Reply with only a unified "
-    "diff of your change, inside a single fenced code block. Start with "
-    "'--- a/{name}' and '+++ b/{name}'. Give each hunk an @@ header with correct "
-    "line numbers and counts, and 3 unchanged lines before and after the change "
-    "where the file has them. Every unchanged line, including a blank one, "
-    "starts with a space."
-)
 
 
 def read_api_key():
@@ -72,6 +60,15 @@ def build_parser():
         action="store_true",
         help="Change files by replacing them whole instead of applying a diff.",
     )
+    parser.add_argument(
+        "--compare",
+        metavar="TEST_FILE",
+        help=(
+            "Make one change both as a whole file and as a diff, on copies, and "
+            "compare. TEST_FILE is a Python script, outside the workspace, that "
+            "takes the program's path and exits 0 when the change works."
+        ),
+    )
     return parser
 
 
@@ -89,32 +86,18 @@ def choose_model(transport=None):
 
 def handle_request(api_key, model, target, request, whole_file, transport=None):
     """Create or change the file as requested, or report why not."""
-    original = None
-    content = request
+    original = current = None
     if target.exists():
         try:
             original = target.read_bytes()
-            current = original.decode("utf-8-sig").replace("\r\n", "\n")
+            current = as_text(original)
         except (OSError, UnicodeDecodeError) as error:
             print(f"Could not read {target}: {error}", file=sys.stderr)
             return
-        wanted = (
-            "Return the entire updated file."
-            if whole_file
-            else "Return only a unified diff."
-        )
-        content = (
-            f"Current {target.name}:\n{fenced(current)}\n\n"
-            f"Change request: {request}\n{wanted}"
-        )
 
     # A new file has nothing to diff against, so it always arrives whole
     use_diff = original is not None and not whole_file
-    instructions = DIFF_INSTRUCTIONS if use_diff else INSTRUCTIONS
-    messages = [
-        {"role": "system", "content": instructions.format(name=target.name)},
-        {"role": "user", "content": content},
-    ]
+    messages = build_messages(target.name, current, request, use_diff)
     try:
         reply = send(api_key, model, messages, transport=transport)
     except OpenRouterError as error:
@@ -179,6 +162,32 @@ def approved(question):
         return False
 
 
+def comparison_problem(workspace, target, check):
+    """Why a comparison cannot start, or None."""
+    if not target.is_file():
+        return f"--compare needs an existing file to change: {target}"
+    if not check.is_file():
+        return f"Test file not found: {check}"
+    if workspace in check.parents:
+        return "The test file must be outside the workspace."
+    return None
+
+
+def run_comparison(api_key, model, target, check, transport=None):
+    try:
+        original = target.read_bytes()
+        as_text(original)
+    except (OSError, UnicodeDecodeError) as error:
+        print(f"Could not read {target}: {error}", file=sys.stderr)
+        return 2
+    request = input("Change to request: ").strip()
+    if not request:
+        print("No change requested.", file=sys.stderr)
+        return 2
+    compare(api_key, model, target, original, request, check, transport)
+    return 0
+
+
 def main(argv=None, transport=None):
     args = build_parser().parse_args(argv)
 
@@ -190,6 +199,12 @@ def main(argv=None, transport=None):
         print(f"--file must be a plain .py file name: {args.file}", file=sys.stderr)
         return 2
     target = workspace / args.file
+    check = Path(args.compare).resolve() if args.compare else None
+    if check:
+        problem = comparison_problem(workspace, target, check)
+        if problem:
+            print(problem, file=sys.stderr)
+            return 2
 
     print(f"=== {NAME} ===")
     chosen = args.model if args.model is not None else choose_model(transport)
@@ -206,6 +221,9 @@ def main(argv=None, transport=None):
     if not api_key:
         print(f"{KEY_VARIABLE} is not set.", file=sys.stderr)
         return 2
+
+    if check:
+        return run_comparison(api_key, model, target, check, transport)
 
     print("Type a request. To quit, type exit or press Enter on an empty line.")
     while True:
