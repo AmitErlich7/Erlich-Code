@@ -13,6 +13,7 @@ from erlich_code.files import extract_code, is_plain_python_name, write_file
 from erlich_code.openrouter import OpenRouterError, list_models, send
 from erlich_code.picker import parse_models, pick_model
 from erlich_code.prompts import as_text, build_messages
+from erlich_code.runner import run_tests
 from erlich_code.tools import Tools
 from erlich_code.tracing import Trace
 
@@ -21,6 +22,7 @@ KEY_VARIABLE = "OPENROUTER_API_KEY"
 TRACE_KEY_VARIABLE = "RESPAN_API_KEY"
 EXIT_WORDS = {"exit", "quit"}
 DEFAULT_MAX_CALLS = 8
+DEFAULT_TEST_TIMEOUT = 30
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
@@ -76,6 +78,17 @@ def build_parser():
         type=positive_int,
         default=DEFAULT_MAX_CALLS,
         help=f"Most model calls per request (default: {DEFAULT_MAX_CALLS}).",
+    )
+    parser.add_argument(
+        "--test",
+        action="store_true",
+        help="Run the workspace's tests in an isolated container, then exit.",
+    )
+    parser.add_argument(
+        "--test-timeout",
+        type=positive_int,
+        default=DEFAULT_TEST_TIMEOUT,
+        help=f"Seconds a test run may take (default: {DEFAULT_TEST_TIMEOUT}).",
     )
     parser.add_argument(
         "--compare",
@@ -221,6 +234,10 @@ def main(argv=None, transport=None):
     if not workspace.is_dir():
         print(f"Workspace is not a folder: {workspace}", file=sys.stderr)
         return 2
+    if args.test:
+        report = run_tests(workspace, args.test_timeout)
+        print(report.text())
+        return 0 if report.status == "passed" else 1
     if not is_plain_python_name(args.file):
         print(f"--file must be a plain .py file name: {args.file}", file=sys.stderr)
         return 2
