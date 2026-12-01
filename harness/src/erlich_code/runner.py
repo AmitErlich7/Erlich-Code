@@ -40,6 +40,21 @@ class Report:
     failures: list = field(default_factory=list)  # (test name, error message)
     output: str = ""
 
+    def for_model(self):
+        """The report plus what the model needs to repair a failure."""
+        parts = [self.text(), f"Exit status: {self.exit_code}"]
+        if self.output:
+            parts.append(f"Test output:\n{self.output}")
+        return "\n".join(parts)
+
+    def verdict(self):
+        """Whether an edit that preceded this run can be called a success."""
+        if self.status == "passed":
+            return f"Edit verified: all {self.passed} tests passed."
+        if self.status == "failed":
+            return f"Edit NOT successful: {self.failed} test(s) failing."
+        return f"Edit unverified: {self.reason}."
+
     def text(self):
         lines = [
             f"Test command: {' '.join(TEST_COMMAND)}",

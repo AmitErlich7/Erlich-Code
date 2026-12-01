@@ -117,7 +117,11 @@ def choose_model(transport=None):
 def handle_request(api_key, model, target, request, args, transport=None):
     """Change an existing file with tools, or write a whole file."""
     if target.exists() and not args.whole_file:
-        tools = Tools(target.parent, approver(args.auto))
+        tools = Tools(
+            target.parent,
+            approver(args.auto),
+            lambda: run_tests(target.parent, args.test_timeout),
+        )
         trace = Trace(model, request)
         run_agent(
             api_key,
@@ -148,7 +152,10 @@ def handle_request(api_key, model, target, request, args, transport=None):
         return
 
     print(f"Model call: {reply.summary()}")
-    save_reply(target, reply.text)
+    if save_reply(target, reply.text) and (target.parent / "tests").is_dir():
+        report = run_tests(target.parent, args.test_timeout)
+        print(report.text())
+        print(report.verdict())
 
 
 def send_trace(trace, api_key, transport=None):
@@ -173,15 +180,16 @@ def save_reply(target, reply):
             "No file written: the reply needs exactly one complete code block.",
             file=sys.stderr,
         )
-        return
+        return False
 
     try:
         write_file(target, code)
     except OSError as error:
         print(f"No file written: {error}", file=sys.stderr)
-        return
+        return False
 
     print(f"Wrote {target} ({len(code.splitlines())} lines)")
+    return True
 
 
 def approver(auto):

@@ -3,7 +3,9 @@ import json
 import httpx
 import pytest
 
+from erlich_code import cli
 from erlich_code.cli import main
+from erlich_code.runner import Report
 
 ORIGINAL = b"a = 1\nprint(a)\n"
 CHANGED = b"a = 2\nprint(a)\n"
@@ -36,6 +38,8 @@ class Session:
         self.target = workspace / "main.py"
         self.target.write_bytes(ORIGINAL)
         self.monkeypatch = monkeypatch
+        report = Report("passed", 30, exit_code=0, ran=1, passed=1)
+        monkeypatch.setattr(cli, "run_tests", lambda workspace, timeout: report)
         self.sent = []
         self.prompts = []
 
@@ -79,7 +83,7 @@ def test_offers_the_tools_and_sends_the_request_without_the_file(session):
     first = session.sent[0]
     names = [tool["function"]["name"] for tool in first["tools"]]
     system, user = first["messages"]
-    assert names == ["read_file", "apply_diff"]
+    assert names == ["read_file", "apply_diff", "run_tests"]
     assert "main.py" in system["content"]
     assert user == {"role": "user", "content": "make a two"}
 

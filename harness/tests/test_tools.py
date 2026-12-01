@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from erlich_code.runner import Report
 from erlich_code.tools import DEFINITIONS, Tools
 
 ORIGINAL = b"a = 1\nprint(a)\n"
@@ -35,7 +36,7 @@ def approve():
 
 @pytest.fixture
 def tools(workspace, approve):
-    return Tools(workspace, approve)
+    return Tools(workspace, approve, lambda: Report("passed", 30, passed=1))
 
 
 def read(tools, path="main.py"):
@@ -46,8 +47,8 @@ def apply(tools, diff=DIFF, path="main.py"):
     return tools.run("apply_diff", json.dumps({"path": path, "diff": diff}))
 
 
-def test_offers_exactly_the_two_tools():
-    functions = [definition["function"] for definition in DEFINITIONS]
+def test_offers_the_file_tools_first():
+    functions = [definition["function"] for definition in DEFINITIONS[:2]]
 
     assert [f["name"] for f in functions] == ["read_file", "apply_diff"]
     assert functions[0]["parameters"]["required"] == ["path"]
@@ -99,7 +100,7 @@ def test_applies_a_diff_after_reading_and_approval(tools, approve, workspace):
 
     result = apply(tools)
 
-    assert result == "Applied the diff to main.py."
+    assert result.startswith("Applied the diff to main.py.")
     assert approve.asked == [("main.py", DIFF)]
     assert (workspace / "main.py").read_bytes() == b"a = 2\nprint(a)\n"
 

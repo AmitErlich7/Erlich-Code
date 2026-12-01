@@ -9,11 +9,13 @@ from erlich_code.tracing import now
 
 INSTRUCTIONS = (
     "You are a coding assistant working in a project folder. The file to work "
-    "on is {name}. Use read_file to see it and apply_diff to change it. In a "
+    "on is {name}. Use read_file to see it and apply_diff to change it. Use "
+    "run_tests to run the test suite; it also runs after every applied diff. If "
+    "tests fail, fix the program. You cannot change the tests. In a "
     "diff, start with '--- a/{name}' and '+++ b/{name}', give correct @@ line "
     "numbers and counts, keep 3 unchanged lines around each change, and start "
     "every unchanged line with a space. When the work is done, reply with a "
-    "short summary and no tool call."
+    "short summary and no tool call. Do not claim success while tests fail."
 )
 
 
@@ -69,11 +71,20 @@ def converse(api_key, model, messages, tools, max_calls, trace, transport):
         for call_id, name, arguments in requested:
             print(describe(name, arguments))
             started = now()
+            previous = tools.report
             result = tools.run(name, arguments)
             trace.tool_call(started, span, call_id, name, arguments, result)
             if result.startswith("Applied"):
                 changes += 1
-            if name != "read_file" or result.startswith("Error:"):
+            if tools.report is not previous:
+                if result.startswith("Applied"):
+                    print(result.splitlines()[0])
+                print(tools.report.text())
+                print(
+                    f"Sent to the model: exit status {tools.report.exit_code} "
+                    "and the test output."
+                )
+            elif name != "read_file" or result.startswith("Error:"):
                 print(result)
             messages.append(
                 {"role": "tool", "tool_call_id": call_id, "content": result}
@@ -95,6 +106,14 @@ def run_agent(
         api_key, model, messages, tools, max_calls, trace, transport
     )
     summary = f"Model calls: {calls} of {max_calls}. Changes applied: {changes}."
+    ending = f"{summary} Stopped: {reason}."
+    succeeded = reason == "the model finished"
     print(summary)
     print(f"Stopped: {reason}.")
-    trace.finish(f"{summary} Stopped: {reason}.", ok=reason == "the model finished")
+    if changes:
+        # The harness decides success from the last test run, not the model
+        verdict = tools.report.verdict()
+        print(verdict)
+        ending = f"{ending} {verdict}"
+        succeeded = succeeded and tools.report.status == "passed"
+    trace.finish(ending, ok=succeeded)

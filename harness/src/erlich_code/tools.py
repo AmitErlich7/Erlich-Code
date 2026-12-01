@@ -37,6 +37,11 @@ DEFINITIONS = [
         path=PATH_HELP,
         diff="Unified diff with '--- a/<path>' and '+++ b/<path>' headers",
     ),
+    definition(
+        "run_tests",
+        "Run the project's full unit test suite and return the results. It "
+        "also runs by itself after every applied diff.",
+    ),
 ]
 
 
@@ -47,14 +52,20 @@ class ToolError(Exception):
 class Tools:
     """Runs tool requests against one workspace folder."""
 
-    def __init__(self, workspace, approve):
+    def __init__(self, workspace, approve, test_runner):
         self.workspace = workspace.resolve()
         self.approve = approve  # called with (path, diff), returns True or False
         self.seen = {}  # each file's bytes as the model last saw them
+        self.test_runner = test_runner  # called with nothing, returns a Report
+        self.report = None  # the latest test run
 
     def run(self, name, arguments):
         """Carry out one request and return the text to send back."""
-        handlers = {"read_file": self.read_file, "apply_diff": self.apply_diff}
+        handlers = {
+            "read_file": self.read_file,
+            "apply_diff": self.apply_diff,
+            "run_tests": self.run_tests,
+        }
         try:
             if name not in handlers:
                 raise ToolError(f"There is no tool called {name!r}.")
@@ -65,7 +76,8 @@ class Tools:
     def checked(self, name, arguments):
         """The arguments the tool declares, once they are all present strings."""
         try:
-            values = json.loads(arguments)
+            # Some models send nothing at all to a tool without arguments
+            values = json.loads(arguments or "{}")
         except (TypeError, ValueError) as error:
             raise ToolError(f"The arguments are not valid JSON: {error}") from error
         if not isinstance(values, dict):
@@ -115,4 +127,9 @@ class Tools:
             return f"The user declined the change to {path}. It is unchanged."
         apply_patch(file, original, diff)
         self.seen[file] = file.read_bytes()
-        return f"Applied the diff to {path}."
+        # Every edit is checked by the whole suite before it can count
+        return f"Applied the diff to {path}.\n{self.run_tests()}"
+
+    def run_tests(self):
+        self.report = self.test_runner()
+        return self.report.for_model()
