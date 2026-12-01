@@ -59,6 +59,8 @@ def main():
         if cred_amount == amount:
             j += 1
 
+    if not transactions:
+        print("Everyone is setteled up")
     # Print one line per debt
     for debtor, creditor, amount in transactions:
         print(f"{debtor} owes {creditor} {amount:.2f}")
