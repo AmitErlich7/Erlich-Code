@@ -41,6 +41,7 @@ def typed(monkeypatch):
 
     def answer(*replies):
         remaining = iter(replies)
-        monkeypatch.setattr("builtins.input", lambda prompt="": next(remaining))
+        # Once the replies run out, the user presses Enter, which quits
+        monkeypatch.setattr("builtins.input", lambda prompt="": next(remaining, ""))
 
     return answer

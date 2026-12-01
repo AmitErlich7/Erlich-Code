@@ -69,25 +69,39 @@ def test_stops_when_the_key_is_missing(tmp_path, capsys, monkeypatch, openrouter
     assert fake.requests == []
 
 
-def test_stops_when_the_request_is_empty(tmp_path, capsys, typed, openrouter):
+def test_a_blank_request_quits_without_a_call(tmp_path, typed, openrouter):
     typed("   ")
     fake = openrouter()
 
     code = run(tmp_path, fake, "--model", "vendor/model")
 
-    assert code == 2
-    assert "No request typed" in capsys.readouterr().err
+    assert code == 0
     assert fake.requests == []
 
 
-def test_reports_a_failed_call(tmp_path, capsys, typed, openrouter):
-    typed("say hi")
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt, EOFError])
+def test_ctrl_c_or_end_of_input_quits_cleanly(
+    tmp_path, monkeypatch, openrouter, interrupt
+):
+    def stop(prompt=""):
+        raise interrupt
+
+    monkeypatch.setattr("builtins.input", stop)
+
+    assert run(tmp_path, openrouter(), "--model", "vendor/model") == 0
+
+
+def test_reports_a_failed_call_and_accepts_another_request(
+    tmp_path, capsys, typed, openrouter
+):
+    typed("first try", "second try")
     fake = openrouter(status=401, body={"error": {"message": "No auth"}})
 
     code = run(tmp_path, fake, "--model", "vendor/model")
 
     captured = capsys.readouterr()
-    assert code == 1
+    assert code == 0
+    assert len(fake.requests) == 2
     assert "401: No auth" in captured.err
     assert "test-key" not in captured.out + captured.err
 
@@ -195,7 +209,7 @@ def test_writes_nothing_when_the_reply_has_no_code(
     code = run(tmp_path, fake, "--model", "vendor/model")
 
     captured = capsys.readouterr()
-    assert code == 1
+    assert code == 0
     assert "I cannot help with that." in captured.out
     assert "No file written" in captured.err
     assert list(tmp_path.iterdir()) == []
@@ -214,13 +228,87 @@ def test_rejects_a_file_name_that_is_not_a_plain_python_file(
     assert fake.requests == []
 
 
-def test_does_not_overwrite_an_existing_file(tmp_path, capsys, openrouter):
-    (tmp_path / "main.py").write_text("keep me", encoding="utf-8")
+def user_message(fake, index):
+    return json.loads(fake.requests[index].content)["messages"][-1]["content"]
+
+
+def test_sends_the_existing_file_and_replaces_it(tmp_path, typed, openrouter):
+    (tmp_path / "main.py").write_text("print('old')\n", encoding="utf-8-sig")
+    typed("make it say new")
+    fake = replying(openrouter, "```python\nprint('new')\n```")
+
+    run(tmp_path, fake, "--model", "vendor/model")
+
+    sent = user_message(fake, 0)
+    assert "```\nprint('old')\n```" in sent
+    assert "make it say new" in sent
+    assert "﻿" not in sent
+    assert (tmp_path / "main.py").read_bytes() == b"print('new')\n"
+
+
+def test_a_follow_up_sends_the_file_as_it_is_now(tmp_path, typed, openrouter):
+    typed("write it", "change it")
+    fake = replying(openrouter, "```python\nprint('first')\n```")
+
+    run(tmp_path, fake, "--model", "vendor/model")
+
+    assert user_message(fake, 0) == "write it"
+    assert "print('first')" in user_message(fake, 1)
+    assert "change it" in user_message(fake, 1)
+    # Each call carries the instructions, the file and the request only
+    assert len(json.loads(fake.requests[1].content)["messages"]) == 2
+
+
+def test_fences_a_file_that_contains_backticks(tmp_path, typed, openrouter):
+    (tmp_path / "main.py").write_text('doc = """\n```\n"""\n', encoding="utf-8")
+    typed("change it")
+    fake = openrouter()
+
+    run(tmp_path, fake, "--model", "vendor/model")
+
+    assert '````\ndoc = """\n```\n"""\n````' in user_message(fake, 0)
+
+
+def test_a_bad_reply_leaves_the_existing_file_alone(
+    tmp_path, capsys, typed, openrouter
+):
+    (tmp_path / "main.py").write_text("keep me\n", encoding="utf-8")
+    typed("change it")
+    fake = replying(openrouter, "```python\nprint('cut off')")
+
+    run(tmp_path, fake, "--model", "vendor/model")
+
+    assert "No file written" in capsys.readouterr().err
+    assert (tmp_path / "main.py").read_text(encoding="utf-8") == "keep me\n"
+
+
+def test_does_not_send_a_file_it_cannot_read(tmp_path, capsys, typed, openrouter):
+    (tmp_path / "main.py").write_bytes(b"\xff\xfe\x00bad")
+    typed("change it")
+    fake = openrouter()
+
+    run(tmp_path, fake, "--model", "vendor/model")
+
+    assert "Could not read" in capsys.readouterr().err
+    assert fake.requests == []
+    assert (tmp_path / "main.py").read_bytes() == b"\xff\xfe\x00bad"
+
+
+@pytest.mark.parametrize("word", ["exit", "quit", "  EXIT  "])
+def test_exit_words_quit_without_a_call(tmp_path, typed, openrouter, word):
+    typed(word, "never read")
     fake = openrouter()
 
     code = run(tmp_path, fake, "--model", "vendor/model")
 
-    assert code == 2
-    assert "already exists" in capsys.readouterr().err
-    assert (tmp_path / "main.py").read_text(encoding="utf-8") == "keep me"
+    assert code == 0
     assert fake.requests == []
+
+
+def test_a_request_that_mentions_exit_is_still_sent(tmp_path, typed, openrouter):
+    typed("exit with code 1 on bad input")
+    fake = openrouter()
+
+    run(tmp_path, fake, "--model", "vendor/model")
+
+    assert len(fake.requests) == 1

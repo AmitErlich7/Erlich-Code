@@ -35,7 +35,13 @@ def extract_code(reply):
     return blocks[0] + "\n"
 
 
-def write_new_file(path, code):
-    """Create the file, failing rather than replacing an existing one."""
-    with path.open("x", encoding="utf-8", newline="\n") as handle:
-        handle.write(code)
+def fenced(code):
+    """Wrap code in a fence longer than any run of backticks inside it."""
+    longest = max((len(run) for run in re.findall(r"`+", code)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}\n{code.rstrip(chr(10))}\n{fence}"
+
+
+def write_file(path, code):
+    """Create or replace the file with the code."""
+    path.write_text(code, encoding="utf-8", newline="\n")
