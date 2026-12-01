@@ -8,6 +8,8 @@ from erlich_code import cli
 def fake_key(monkeypatch, tmp_path):
     """Replace any real key so tests can never spend course budget."""
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    # Without this, a real key would send test traces to Respan
+    monkeypatch.delenv("RESPAN_API_KEY", raising=False)
     monkeypatch.setattr(cli, "ENV_FILE", tmp_path / "test.env")
 
 

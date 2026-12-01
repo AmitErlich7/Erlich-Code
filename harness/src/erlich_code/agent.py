@@ -5,6 +5,7 @@ import sys
 
 from erlich_code.openrouter import OpenRouterError, send
 from erlich_code.tools import DEFINITIONS
+from erlich_code.tracing import now
 
 INSTRUCTIONS = (
     "You are a coding assistant working in a project folder. The file to work "
@@ -38,18 +39,21 @@ def describe(name, arguments):
     return f"Tool: {name}({path!s})"
 
 
-def converse(api_key, model, messages, tools, max_calls, transport):
+def converse(api_key, model, messages, tools, max_calls, trace, transport):
     """Run the loop. Return (calls made, changes applied, why it stopped)."""
     calls = changes = 0
     while calls < max_calls:
         calls += 1
+        started = now()
         try:
             reply = send(
                 api_key, model, messages, transport=transport, tools=DEFINITIONS
             )
         except OpenRouterError as error:
+            trace.model_call(started, messages, error=error)
             print(error, file=sys.stderr)
             return calls, changes, "a model call failed"
+        span = trace.model_call(started, messages, reply=reply)
         print(f"Model call {calls}: {reply.summary()}")
         if reply.text:
             print(reply.text)
@@ -64,7 +68,9 @@ def converse(api_key, model, messages, tools, max_calls, transport):
         messages.append(reply.message)
         for call_id, name, arguments in requested:
             print(describe(name, arguments))
+            started = now()
             result = tools.run(name, arguments)
+            trace.tool_call(started, span, call_id, name, arguments, result)
             if result.startswith("Applied"):
                 changes += 1
             if name != "read_file" or result.startswith("Error:"):
@@ -76,7 +82,9 @@ def converse(api_key, model, messages, tools, max_calls, transport):
     return calls, changes, "reached the call limit"
 
 
-def run_agent(api_key, model, filename, request, tools, max_calls, transport=None):
+def run_agent(
+    api_key, model, filename, request, tools, max_calls, trace, transport=None
+):
     """Carry out one request with the tools, then report how it went."""
     messages = [
         {"role": "system", "content": INSTRUCTIONS.format(name=filename)},
@@ -84,7 +92,9 @@ def run_agent(api_key, model, filename, request, tools, max_calls, transport=Non
     ]
     print(f"Call limit: {max_calls}")
     calls, changes, reason = converse(
-        api_key, model, messages, tools, max_calls, transport
+        api_key, model, messages, tools, max_calls, trace, transport
     )
-    print(f"Model calls: {calls} of {max_calls}. Changes applied: {changes}.")
+    summary = f"Model calls: {calls} of {max_calls}. Changes applied: {changes}."
+    print(summary)
     print(f"Stopped: {reason}.")
+    trace.finish(f"{summary} Stopped: {reason}.", ok=reason == "the model finished")

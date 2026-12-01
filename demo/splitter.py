@@ -14,7 +14,13 @@ def main():
     paid = defaultdict(float)
     persons = set()
 
-    with open(csv_path, newline="") as f:
+    try:
+        f = open(csv_path, newline="")
+    except FileNotFoundError:
+        print(f"File not found: {csv_path}", file=sys.stderr)
+        sys.exit(1)
+
+    with f:
         reader = csv.DictReader(f)
         for row in reader:
             name = row["payer"].strip()
@@ -63,7 +69,7 @@ def main():
             j += 1
 
     if not transactions:
-        print("Everyone is setteled up")
+        print("Everyone is settled up")
     # Print one line per debt
     for debtor, creditor, amount in transactions:
         print(f"{debtor} owes {creditor} {amount:.2f}")

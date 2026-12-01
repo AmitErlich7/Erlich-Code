@@ -14,22 +14,24 @@ from erlich_code.openrouter import OpenRouterError, list_models, send
 from erlich_code.picker import parse_models, pick_model
 from erlich_code.prompts import as_text, build_messages
 from erlich_code.tools import Tools
+from erlich_code.tracing import Trace
 
 NAME = "Erlich Code"
 KEY_VARIABLE = "OPENROUTER_API_KEY"
+TRACE_KEY_VARIABLE = "RESPAN_API_KEY"
 EXIT_WORDS = {"exit", "quit"}
 DEFAULT_MAX_CALLS = 8
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
-def read_api_key():
+def read_api_key(variable=KEY_VARIABLE):
     """Return the key from the environment, or else from the harness .env file."""
-    key = os.environ.get(KEY_VARIABLE, "").strip()
+    key = os.environ.get(variable, "").strip()
     if key:
         return key
     # dotenv_values does not export the key, so child processes never inherit it
     values = dotenv_values(ENV_FILE, encoding="utf-8-sig")
-    return (values.get(KEY_VARIABLE) or "").strip()
+    return (values.get(variable) or "").strip()
 
 
 def positive_int(text):
@@ -103,9 +105,18 @@ def handle_request(api_key, model, target, request, args, transport=None):
     """Change an existing file with tools, or write a whole file."""
     if target.exists() and not args.whole_file:
         tools = Tools(target.parent, approver(args.auto))
+        trace = Trace(model, request)
         run_agent(
-            api_key, model, target.name, request, tools, args.max_calls, transport
+            api_key,
+            model,
+            target.name,
+            request,
+            tools,
+            args.max_calls,
+            trace,
+            transport,
         )
+        send_trace(trace, api_key, transport)
         return
 
     current = None
@@ -125,6 +136,19 @@ def handle_request(api_key, model, target, request, args, transport=None):
 
     print(f"Model call: {reply.summary()}")
     save_reply(target, reply.text)
+
+
+def send_trace(trace, api_key, transport=None):
+    """Send the trace with Respan's own key. A failure never stops the run."""
+    trace_key = read_api_key(TRACE_KEY_VARIABLE)
+    if not trace_key:
+        print(f"Tracing is off: {TRACE_KEY_VARIABLE} is not set.")
+        return
+    problem = trace.send(trace_key, secrets=[api_key], transport=transport)
+    if problem:
+        print(f"Trace not sent: {problem}", file=sys.stderr)
+    else:
+        print(f"Trace sent to Respan: {trace.id}")
 
 
 def save_reply(target, reply):

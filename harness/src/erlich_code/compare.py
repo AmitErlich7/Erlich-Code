@@ -94,7 +94,8 @@ def make_edit(api_key, model, program, original, request, use_diff, transport):
 
 def run_check(check, program):
     """Run the user's test with the program's path. Exit status 0 means passed."""
-    environment = {k: v for k, v in os.environ.items() if k != "OPENROUTER_API_KEY"}
+    keys = {"OPENROUTER_API_KEY", "RESPAN_API_KEY"}
+    environment = {k: v for k, v in os.environ.items() if k not in keys}
     try:
         done = subprocess.run(
             [sys.executable, "-B", str(check), str(program)],
