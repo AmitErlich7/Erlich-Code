@@ -3,7 +3,10 @@ name = "erlich-code"
 version = "0.1.0"
 description = "Erlich Code, a terminal coding assistant"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "httpx>=0.29.0",
+    "python-dotenv>=1.2.4",
+]
 
 [project.scripts]
 erlich = "erlich_code.cli:main"
