@@ -1,5 +1,8 @@
 """Calls to OpenRouter's chat completions API."""
 
+from dataclasses import dataclass
+from time import perf_counter
+
 import httpx
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -12,8 +15,34 @@ class OpenRouterError(Exception):
     """A model call that produced no reply, with the reason."""
 
 
+@dataclass(frozen=True)
+class Reply:
+    """A model's answer, with what it took. None means not reported."""
+
+    text: str
+    seconds: float
+    output_tokens: int | None
+    cost: float | None
+
+    def summary(self):
+        if self.output_tokens is None:
+            tokens = "output tokens unavailable"
+        else:
+            tokens = f"{self.output_tokens} output tokens"
+        cost = "unavailable" if self.cost is None else f"${self.cost:.6f}"
+        return f"{tokens}, {self.seconds:.1f} s, cost {cost}"
+
+
+def number(value, kinds):
+    """Return value if it is a number of these kinds, otherwise None."""
+    if isinstance(value, bool) or not isinstance(value, kinds):
+        return None
+    return value
+
+
 def send(api_key, model, messages, transport=None):
-    """Send the messages to the model and return the text of its reply."""
+    """Send the messages to the model and return its Reply."""
+    started = perf_counter()
     try:
         with httpx.Client(transport=transport, timeout=TIMEOUT_SECONDS) as client:
             response = client.post(
@@ -23,6 +52,7 @@ def send(api_key, model, messages, transport=None):
             )
     except httpx.HTTPError as error:
         raise OpenRouterError(f"Could not reach OpenRouter: {error}") from error
+    seconds = perf_counter() - started
 
     try:
         body = response.json()
@@ -42,7 +72,16 @@ def send(api_key, model, messages, transport=None):
         content = None
     if not content:
         raise OpenRouterError("OpenRouter sent no reply text.")
-    return content
+
+    usage = body.get("usage")
+    if not isinstance(usage, dict):
+        usage = {}
+    return Reply(
+        text=content,
+        seconds=seconds,
+        output_tokens=number(usage.get("completion_tokens"), int),
+        cost=number(usage.get("cost"), (int, float)),
+    )
 
 
 def list_models(transport=None):

@@ -121,10 +121,11 @@ def handle_request(api_key, model, target, request, whole_file, transport=None):
         print(error, file=sys.stderr)
         return
 
+    print(f"Model call: {reply.summary()}")
     if use_diff:
-        apply_reply(target, original, reply)
+        apply_reply(target, original, reply.text)
     else:
-        save_reply(target, reply)
+        save_reply(target, reply.text)
 
 
 def save_reply(target, reply):
