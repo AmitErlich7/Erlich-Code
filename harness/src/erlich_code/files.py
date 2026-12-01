@@ -45,3 +45,13 @@ def fenced(code):
 def write_file(path, code):
     """Create or replace the file with the code."""
     path.write_text(code, encoding="utf-8", newline="\n")
+
+
+def extract_diff(reply):
+    """Return the diff from a reply, fenced or bare, or None."""
+    block = extract_code(reply)
+    if block is not None:
+        return block
+    if reply.startswith(("--- ", "diff --git ")):
+        return reply.rstrip("\n") + "\n"
+    return None

@@ -237,7 +237,7 @@ def test_sends_the_existing_file_and_replaces_it(tmp_path, typed, openrouter):
     typed("make it say new")
     fake = replying(openrouter, "```python\nprint('new')\n```")
 
-    run(tmp_path, fake, "--model", "vendor/model")
+    run(tmp_path, fake, "--model", "vendor/model", "--whole-file")
 
     sent = user_message(fake, 0)
     assert "```\nprint('old')\n```" in sent
@@ -276,7 +276,7 @@ def test_a_bad_reply_leaves_the_existing_file_alone(
     typed("change it")
     fake = replying(openrouter, "```python\nprint('cut off')")
 
-    run(tmp_path, fake, "--model", "vendor/model")
+    run(tmp_path, fake, "--model", "vendor/model", "--whole-file")
 
     assert "No file written" in capsys.readouterr().err
     assert (tmp_path / "main.py").read_text(encoding="utf-8") == "keep me\n"

@@ -7,8 +7,15 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from erlich_code.files import extract_code, fenced, is_plain_python_name, write_file
+from erlich_code.files import (
+    extract_code,
+    extract_diff,
+    fenced,
+    is_plain_python_name,
+    write_file,
+)
 from erlich_code.openrouter import OpenRouterError, send
+from erlich_code.patch import PatchError, apply_patch, patched
 
 NAME = "Erlich Code"
 KEY_VARIABLE = "OPENROUTER_API_KEY"
@@ -18,6 +25,14 @@ INSTRUCTIONS = (
     "You write one Python source file named {name}. Reply with the entire file "
     "inside a single fenced code block. Unless asked otherwise, use only the "
     "standard library."
+)
+DIFF_INSTRUCTIONS = (
+    "You change one Python source file named {name}. Reply with only a unified "
+    "diff of your change, inside a single fenced code block. Start with "
+    "'--- a/{name}' and '+++ b/{name}'. Give each hunk an @@ header with correct "
+    "line numbers and counts, and 3 unchanged lines before and after the change "
+    "where the file has them. Every unchanged line, including a blank one, "
+    "starts with a space."
 )
 
 
@@ -51,25 +66,40 @@ def build_parser():
         default="main.py",
         help="File in the workspace to create or change (default: main.py).",
     )
+    parser.add_argument(
+        "--whole-file",
+        action="store_true",
+        help="Change files by replacing them whole instead of applying a diff.",
+    )
     return parser
 
 
-def handle_request(api_key, model, target, request, transport=None):
-    """Ask the model for the whole file and save it, or report why not."""
+def handle_request(api_key, model, target, request, whole_file, transport=None):
+    """Create or change the file as requested, or report why not."""
+    original = None
     content = request
     if target.exists():
         try:
-            current = target.read_text(encoding="utf-8-sig")
+            original = target.read_bytes()
+            current = original.decode("utf-8-sig").replace("\r\n", "\n")
         except (OSError, UnicodeDecodeError) as error:
             print(f"Could not read {target}: {error}", file=sys.stderr)
             return
+        wanted = (
+            "Return the entire updated file."
+            if whole_file
+            else "Return only a unified diff."
+        )
         content = (
             f"Current {target.name}:\n{fenced(current)}\n\n"
-            f"Change request: {request}\nReturn the entire updated file."
+            f"Change request: {request}\n{wanted}"
         )
 
+    # A new file has nothing to diff against, so it always arrives whole
+    use_diff = original is not None and not whole_file
+    instructions = DIFF_INSTRUCTIONS if use_diff else INSTRUCTIONS
     messages = [
-        {"role": "system", "content": INSTRUCTIONS.format(name=target.name)},
+        {"role": "system", "content": instructions.format(name=target.name)},
         {"role": "user", "content": content},
     ]
     try:
@@ -78,6 +108,14 @@ def handle_request(api_key, model, target, request, transport=None):
         print(error, file=sys.stderr)
         return
 
+    if use_diff:
+        apply_reply(target, original, reply)
+    else:
+        save_reply(target, reply)
+
+
+def save_reply(target, reply):
+    """Write the whole file from the reply."""
     code = extract_code(reply)
     if code is None:
         print(reply)
@@ -94,6 +132,37 @@ def handle_request(api_key, model, target, request, transport=None):
         return
 
     print(f"Wrote {target} ({len(code.splitlines())} lines)")
+
+
+def apply_reply(target, original, reply):
+    """Preview the diff from the reply and apply it if the user approves."""
+    diff = extract_diff(reply)
+    if diff is None:
+        print(reply)
+        print("Not applied: the reply holds no single diff.", file=sys.stderr)
+        return
+
+    print(diff, end="")
+    try:
+        # Try it on a copy first, so a bad patch is never offered for approval
+        patched(target.name, original, diff)
+        if not approved(f"Apply this change to {target.name}? [y/N] "):
+            print("Not applied. The file is unchanged.")
+            return
+        apply_patch(target, original, diff)
+    except (PatchError, OSError) as error:
+        print(f"{error}\nThe file was left as it was.", file=sys.stderr)
+        return
+
+    print(f"Applied the change to {target}")
+
+
+def approved(question):
+    try:
+        return input(question).strip().lower() in {"y", "yes"}
+    except (KeyboardInterrupt, EOFError):
+        print()
+        return False
 
 
 def main(argv=None, transport=None):
@@ -132,5 +201,5 @@ def main(argv=None, transport=None):
             break
         if not request or request.lower() in EXIT_WORDS:
             break
-        handle_request(api_key, model, target, request, transport)
+        handle_request(api_key, model, target, request, args.whole_file, transport)
     return 0
