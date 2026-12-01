@@ -55,7 +55,8 @@ def test_stops_when_no_model_is_chosen(tmp_path, capsys, typed, openrouter):
 
     assert code == 2
     assert "No model chosen" in capsys.readouterr().err
-    assert fake.requests == []
+    # Only the model list was requested, never a model call
+    assert [request.method for request in fake.requests] == ["GET"]
 
 
 def test_stops_when_the_key_is_missing(tmp_path, capsys, monkeypatch, openrouter):

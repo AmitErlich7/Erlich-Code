@@ -4,6 +4,8 @@ import httpx
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
 TIMEOUT_SECONDS = 120
+MODELS_URL = "https://openrouter.ai/api/v1/models"
+LIST_TIMEOUT_SECONDS = 30
 
 
 class OpenRouterError(Exception):
@@ -41,3 +43,17 @@ def send(api_key, model, messages, transport=None):
     if not content:
         raise OpenRouterError("OpenRouter sent no reply text.")
     return content
+
+
+def list_models(transport=None):
+    """Return OpenRouter's public model listing. No key is needed."""
+    try:
+        with httpx.Client(transport=transport, timeout=LIST_TIMEOUT_SECONDS) as client:
+            response = client.get(MODELS_URL)
+            response.raise_for_status()
+        data = response.json()["data"]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        raise OpenRouterError(f"Could not load the model list: {error}") from error
+    if not isinstance(data, list):
+        raise OpenRouterError("Could not load the model list: unexpected format.")
+    return data

@@ -14,8 +14,9 @@ from erlich_code.files import (
     is_plain_python_name,
     write_file,
 )
-from erlich_code.openrouter import OpenRouterError, send
+from erlich_code.openrouter import OpenRouterError, list_models, send
 from erlich_code.patch import PatchError, apply_patch, patched
+from erlich_code.picker import parse_models, pick_model
 
 NAME = "Erlich Code"
 KEY_VARIABLE = "OPENROUTER_API_KEY"
@@ -54,7 +55,7 @@ def build_parser():
     )
     parser.add_argument(
         "--model",
-        help="OpenRouter model ID. You are asked for one if omitted.",
+        help="OpenRouter model ID. You pick from a list if omitted.",
     )
     parser.add_argument(
         "--workspace",
@@ -72,6 +73,18 @@ def build_parser():
         help="Change files by replacing them whole instead of applying a diff.",
     )
     return parser
+
+
+def choose_model(transport=None):
+    """Let the user pick from the live list, or type an ID if it is unavailable."""
+    try:
+        models = parse_models(list_models(transport))
+        if not models:
+            raise OpenRouterError("The model list holds no usable models.")
+    except OpenRouterError as error:
+        print(error, file=sys.stderr)
+        return input("OpenRouter model ID: ")
+    return pick_model(models)
 
 
 def handle_request(api_key, model, target, request, whole_file, transport=None):
@@ -178,7 +191,8 @@ def main(argv=None, transport=None):
     target = workspace / args.file
 
     print(f"=== {NAME} ===")
-    model = (args.model or input("OpenRouter model ID: ")).strip()
+    chosen = args.model if args.model is not None else choose_model(transport)
+    model = chosen.strip()
     if not model:
         print("No model chosen.", file=sys.stderr)
         return 2
