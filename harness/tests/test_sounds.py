@@ -25,6 +25,8 @@ class FakeSpeaker:
 @pytest.fixture
 def speaker(monkeypatch, tmp_path):
     fake = FakeSpeaker()
+    # An empty folder, so a person's own sound files never change these tests
+    monkeypatch.setattr(sounds, "CUSTOM_FOLDER", tmp_path / "no-custom-sounds")
     monkeypatch.setattr(sounds, "speaker", fake)
     monkeypatch.setattr(sounds, "enabled", True)
     monkeypatch.setattr(sounds, "current", None)
@@ -330,3 +332,62 @@ def test_the_sound_command_reports_why_a_sound_did_not_play(
     run(tmp_path, typed, openrouter, "/sound")
 
     assert "The last sound did not play: RuntimeError: broken" in capsys.readouterr().out
+
+
+def make_wav(path, seconds, rate=8000):
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(array.array("h", [1000] * int(seconds * rate)).tobytes())
+
+
+@pytest.fixture
+def own_sounds(monkeypatch, tmp_path):
+    folder = tmp_path / "own"
+    folder.mkdir()
+    monkeypatch.setattr(sounds, "CUSTOM_FOLDER", folder)
+    return folder
+
+
+def test_your_own_drumroll_and_fanfare_replace_the_built_in_sounds(
+    speaker, own_sounds
+):
+    make_wav(own_sounds / "drumroll.wav", 3)
+    make_wav(own_sounds / "fanfare.wav", 2)
+
+    sounds.start_waiting()
+    sounds.win()
+
+    drum_seconds, _ = read(speaker.events[0][1])
+    trumpet_seconds, _ = read(speaker.events[1][1])
+    assert (drum_seconds, trumpet_seconds) == (3.0, 2.0)
+
+
+def test_a_drumroll_longer_than_the_timeout_is_cut_to_five_seconds(
+    speaker, own_sounds
+):
+    make_wav(own_sounds / "drumroll.wav", 9)
+
+    sounds.start_waiting()
+
+    seconds, _ = read(speaker.events[0][1])
+    assert seconds == 5.0
+
+
+@pytest.mark.parametrize("content", [b"not a wav file", b""])
+def test_a_damaged_sound_file_falls_back_to_the_built_in_sound(
+    speaker, own_sounds, content
+):
+    (own_sounds / "fanfare.wav").write_bytes(content)
+
+    sounds.win()
+
+    assert speaker.events == [("play", sounds.fanfare())]
+
+
+def test_without_your_files_the_built_in_sounds_play(speaker, own_sounds):
+    sounds.start_waiting()
+    sounds.win()
+
+    assert [wav for _, wav in speaker.events] == [sounds.drums(), sounds.fanfare()]

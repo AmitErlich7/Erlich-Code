@@ -24,6 +24,9 @@ WAIT_SECONDS = 5  # the drums stop by themselves after this long
 TEMPO = 132  # beats per minute of the drum pattern
 
 CACHE_FOLDER = Path.home() / ".cache" / "erlich-code" / "sounds"
+# Put drumroll.wav and fanfare.wav here to use your own sounds
+CUSTOM_FOLDER = Path.home() / ".config" / "erlich-code" / "sounds"
+FANFARE_SECONDS = 10  # the longest trumpet sound that will play
 
 enabled = True
 speaker = None  # chosen on first use; tests set their own
@@ -197,6 +200,38 @@ def player():
     return speaker
 
 
+def custom(name, longest):
+    """The user's own WAV file from the config folder, cut to the longest time
+    allowed, or None if there is no usable file."""
+    try:
+        data = (CUSTOM_FOLDER / f"{name}.wav").read_bytes()
+        with wave.open(io.BytesIO(data)) as wav:
+            channels, width, rate = wav.getnchannels(), wav.getsampwidth(), wav.getframerate()
+            body = wav.readframes(min(wav.getnframes(), int(longest * rate)))
+    except (OSError, wave.Error, EOFError):
+        return None
+    if not body:
+        return None
+    out = io.BytesIO()
+    with wave.open(out, "wb") as cut:
+        cut.setnchannels(channels)
+        cut.setsampwidth(width)
+        cut.setframerate(rate)
+        cut.writeframes(body)
+    return out.getvalue()
+
+
+def waiting_sound():
+    """Your drumroll.wav if there is one (cut to the 5 second limit), else the
+    built-in drums."""
+    return custom("drumroll", WAIT_SECONDS) or drums()
+
+
+def winning_sound():
+    """Your fanfare.wav if there is one, else the built-in trumpet."""
+    return custom("fanfare", FANFARE_SECONDS) or fanfare()
+
+
 def play(wav_maker, kind):
     """Start a sound and remember which kind is playing."""
     global current, last_error
@@ -221,7 +256,7 @@ def start_waiting():
     own once the five second timer runs out, and stop() ends them sooner."""
     global timer
     cancel_timer()
-    play(drums, "drums")
+    play(waiting_sound, "drums")
     if current == "drums":
         timer = threading.Timer(WAIT_SECONDS, stop)
         timer.daemon = True
@@ -244,7 +279,7 @@ def stop(everything=False):
 def win():
     """The trumpet fanfare for an answer. It takes over from the drums."""
     cancel_timer()
-    play(fanfare, "fanfare")
+    play(winning_sound, "fanfare")
 
 
 def set_enabled(on):
