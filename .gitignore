@@ -6,3 +6,5 @@ __pycache__/
 .erlich/
 demo/main.py
 assets/
+bakeoff-runs/
+video-notes.md

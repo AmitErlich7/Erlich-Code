@@ -8,6 +8,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from erlich_code.agent import run_agent
+from erlich_code.bakeoff import BakeoffError, different_families, run_bakeoff
 from erlich_code.compare import compare
 from erlich_code.config import load_default_model, save_default_model
 from erlich_code.images import IMAGE_MODEL, MAX_PROMPT_CHARS, generate_image, save_image
@@ -150,7 +151,60 @@ def build_parser():
             "takes the program's path and exits 0 when the change works."
         ),
     )
+    parser.add_argument(
+        "--bakeoff",
+        metavar="ACCEPTANCE_TEST",
+        help=(
+            "Give one request to two models from different families, each on "
+            "its own clean copy of the workspace, then check both with this "
+            "Python script, which takes the program's path and exits 0 when it "
+            "passes. It must be outside the workspace. Prints one row per model."
+        ),
+    )
+    parser.add_argument(
+        "--models",
+        nargs="+",
+        metavar="NAME",
+        help="With --bakeoff: the two models, by ID or part of a name. Asked for if missing.",
+    )
+    parser.add_argument(
+        "--request",
+        help="With --bakeoff: the request to give both models. Asked for if missing.",
+    )
+    parser.add_argument(
+        "--revision",
+        default="HEAD",
+        help="With --bakeoff: the Git revision every model starts from (default: HEAD).",
+    )
+    parser.add_argument(
+        "--output",
+        default="bakeoff-runs",
+        help="With --bakeoff: where each model's saved version goes (default: bakeoff-runs).",
+    )
     return parser
+
+
+def choose_models(names, catalog, count=2):
+    """Resolve each name to a tool-capable model. A model that is not offered, or
+    that lacks tool support, is explained and the user picks another."""
+    chosen = []
+    pending = list(names or [])
+    while len(chosen) < count:
+        name = pending.pop(0) if pending else ask(f"Model {len(chosen) + 1} (part of a name): ").strip()
+        if not name:
+            return None
+        model = find_model(name, catalog)
+        if not model:
+            print(f"{name!r} cannot be used: it is not offered, or it has no tool support.")
+            continue
+        if model in chosen:
+            print(f"{model} is already chosen. Pick a different model.")
+            continue
+        if different_families([*chosen, model]):
+            print(f"{model} is from the same family as {chosen[0]}. Pick another family.")
+            continue
+        chosen.append(model)
+    return chosen
 
 
 def choose_model(transport=None):
@@ -429,6 +483,26 @@ def run_comparison(api_key, model, target, check, transport=None):
     return 0
 
 
+def run_model_comparison(args, api_key, workspace, catalog, transport=None):
+    models = choose_models(args.models, catalog)
+    request = (args.request or ask("Request for both models: ")).strip()
+    if not models or not request:
+        print("No models or no request given.", file=sys.stderr)
+        return 2
+    try:
+        run_bakeoff(
+            api_key, models, request, workspace, args.revision,
+            Path(args.bakeoff).resolve(), Path(args.output).resolve(),
+            args.max_calls, args.test_timeout,
+            send_trace=lambda trace: send_trace(trace, api_key, transport),
+            transport=transport,
+        )  # fmt: skip
+    except BakeoffError as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv=None, transport=None):
     args = build_parser().parse_args(argv)
 
@@ -479,6 +553,8 @@ def main(argv=None, transport=None):
         return run_comparison(api_key, model, target, check, transport)
 
     catalog = ModelCatalog(transport)
+    if args.bakeoff:
+        return run_model_comparison(args, api_key, workspace, catalog, transport)
     history = UndoLog()
 
     def status():
