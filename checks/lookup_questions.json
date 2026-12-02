@@ -1,0 +1,33 @@
+{
+  "note": "Written and marked before any search was run. Answers are (file, function) pairs in demo/.",
+  "questions": [
+    {
+      "kind": "exact name",
+      "question": "Where is read_payments defined?",
+      "answer": {"path": "ledger.py", "function": "read_payments"},
+      "grep": ["def read_payments"],
+      "embedding": "the read_payments function"
+    },
+    {
+      "kind": "exact name",
+      "question": "Which function calls settle()?",
+      "answer": {"path": "splitter.py", "function": "main"},
+      "grep": ["settle("],
+      "embedding": "the code that calls settle()"
+    },
+    {
+      "kind": "plain English",
+      "question": "How does the program decide who pays whom?",
+      "answer": {"path": "settle.py", "function": "settle"},
+      "grep": ["owes", "debt"],
+      "embedding": "work out which person pays which other person to settle the bill"
+    },
+    {
+      "kind": "plain English",
+      "question": "What is printed when nobody paid anything?",
+      "answer": {"path": "report.py", "function": "no_expenses"},
+      "grep": ["no expense", "nobody", "empty"],
+      "embedding": "the text shown when there are no expenses at all"
+    }
+  ]
+}

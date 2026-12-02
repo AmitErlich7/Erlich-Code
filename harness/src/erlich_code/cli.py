@@ -10,12 +10,13 @@ from dotenv import dotenv_values
 from erlich_code.agent import run_agent
 from erlich_code.compare import compare
 from erlich_code.index import CodeIndex, OllamaEmbedder
+from erlich_code.lookup import QuestionsError, run_lookup
 from erlich_code.files import extract_code, is_plain_python_name, write_file
 from erlich_code.openrouter import OpenRouterError, list_models, send
 from erlich_code.picker import parse_models, pick_model
 from erlich_code.prompts import as_text, build_messages
 from erlich_code.runner import run_tests
-from erlich_code.tools import Tools, project_files
+from erlich_code.tools import ToolError, Tools, project_files
 from erlich_code.tracing import Trace
 
 NAME = "Erlich Code"
@@ -90,6 +91,19 @@ def build_parser():
         type=positive_int,
         default=DEFAULT_TEST_TIMEOUT,
         help=f"Seconds a test run may take (default: {DEFAULT_TEST_TIMEOUT}).",
+    )
+    parser.add_argument(
+        "--lookup",
+        metavar="QUESTIONS_FILE",
+        help=(
+            "Compare grep with search by meaning on the questions in this JSON "
+            "file, print both results and each method's hits, then exit."
+        ),
+    )
+    parser.add_argument(
+        "--question",
+        type=positive_int,
+        help="With --lookup: ask only this question number, for example after an edit.",
     )
     parser.add_argument(
         "--compare",
@@ -247,6 +261,13 @@ def main(argv=None, transport=None):
     if not workspace.is_dir():
         print(f"Workspace is not a folder: {workspace}", file=sys.stderr)
         return 2
+    if args.lookup:
+        try:
+            run_lookup(workspace, args.lookup, OllamaEmbedder(), args.question)
+        except (QuestionsError, ToolError) as error:
+            print(error, file=sys.stderr)
+            return 1
+        return 0
     if args.test:
         report = run_tests(workspace, args.test_timeout)
         print(report.text())

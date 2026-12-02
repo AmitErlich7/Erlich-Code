@@ -63,6 +63,18 @@ class OllamaEmbedder:
         return vectors
 
 
+def is_test_file(path):
+    """True for test code, which is left out so it cannot crowd out the program."""
+    parts = path.split("/")
+    name = parts[-1]
+    return (
+        bool({"test", "tests"} & set(parts[:-1]))
+        or name.startswith("test_")
+        or name.endswith("_test.py")
+        or name == "conftest.py"
+    )
+
+
 def chunks_of(text):
     """Split source into (name, first line, last line) for each function or
     method. Code with no functions is cut into plain blocks of lines."""
@@ -135,7 +147,7 @@ class CodeIndex:
         current = {}
         for path in project_files(self.workspace):
             file = self.workspace / path
-            if file.suffix != ".py" or file.stat().st_size > MAX_BYTES:
+            if file.suffix != ".py" or is_test_file(path) or file.stat().st_size > MAX_BYTES:
                 continue
             try:
                 current[path] = file.read_bytes()
