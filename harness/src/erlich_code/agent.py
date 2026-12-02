@@ -151,6 +151,6 @@ def run_agent(api_key, model, request, tools, max_calls, trace, transport=None):
         print(verdict)
         ending = f"{ending} {verdict}"
         succeeded = succeeded and tools.report.status == "passed"
-    if succeeded:
-        ui.celebrate()
+    if reason == "the model finished":
+        ui.celebrate()  # the answer has arrived; the verdict above says how it went
     trace.finish(ending, ok=succeeded)

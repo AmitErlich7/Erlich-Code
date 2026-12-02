@@ -41,7 +41,8 @@ def terminal(monkeypatch):
     stays plain, because there is no real console to draw it in."""
     monkeypatch.setattr(ui, "interactive", lambda: True)
     monkeypatch.setattr(
-        ui, "read_request", lambda commands, status, models=None: input("Request: ")
+        ui, "read_request",
+        lambda commands, status, models=None, toggle=None: input("Request: "),
     )
 
 
@@ -434,3 +435,35 @@ def test_a_clip_of_only_silence_falls_back_to_the_built_in_sound(
     sounds.start_waiting()
 
     assert speaker.events == [("play", sounds.drums())]
+
+
+def failing_tests(monkeypatch):
+    from erlich_code.runner import Report
+
+    report = Report("failed", 30, exit_code=1, ran=1, failed=1, failures=[("t", "boom")])
+    monkeypatch.setattr(cli, "run_tests", lambda workspace, timeout: report)
+
+
+def test_the_trumpet_plays_when_the_model_answers_even_if_the_tests_fail(
+    speaker, terminal, tmp_path, monkeypatch
+):
+    from test_agent import APPLY, DONE, READ, Session
+
+    session = Session(tmp_path, monkeypatch)
+    failing_tests(monkeypatch)
+
+    session.run(READ, APPLY, DONE, extra=["--auto"])
+
+    assert speaker.events[-1] == ("play", sounds.fanfare())
+
+
+def test_there_is_no_trumpet_when_the_call_limit_ends_the_request(
+    speaker, terminal, tmp_path, monkeypatch
+):
+    from test_agent import READ, Session
+
+    session = Session(tmp_path, monkeypatch)
+
+    session.run(READ, READ, READ, extra=["--max-calls", "2"])
+
+    assert [wav for name, wav in speaker.events if name == "play"] == [sounds.drums()]
