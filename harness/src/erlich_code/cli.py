@@ -9,6 +9,7 @@ from dotenv import dotenv_values
 
 from erlich_code.agent import run_agent
 from erlich_code.compare import compare
+from erlich_code.index import CodeIndex, OllamaEmbedder
 from erlich_code.files import extract_code, is_plain_python_name, write_file
 from erlich_code.openrouter import OpenRouterError, list_models, send
 from erlich_code.picker import parse_models, pick_model
@@ -125,6 +126,7 @@ def handle_request(api_key, model, target, request, args, transport=None):
             target.parent,
             approver(args.auto),
             lambda: run_tests(target.parent, args.test_timeout),
+            CodeIndex(target.parent, OllamaEmbedder()),
         )
         trace = Trace(model, request)
         run_agent(

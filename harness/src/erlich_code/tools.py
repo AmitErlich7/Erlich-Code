@@ -94,6 +94,13 @@ DEFINITIONS = [
         "path:line: the matching line.",
         text="The exact text to look for, not a pattern",
     ),
+    definition(
+        "semantic_search",
+        "Find code by meaning. Describe what the code does in plain English. "
+        "Returns the three best matching functions or blocks as "
+        "path:first-last with their first line. Read them with read_lines.",
+        query="What the code does, in plain English",
+    ),
 ]
 
 
@@ -104,12 +111,13 @@ class ToolError(Exception):
 class Tools:
     """Runs tool requests against one workspace folder."""
 
-    def __init__(self, workspace, approve, test_runner):
+    def __init__(self, workspace, approve, test_runner, index=None):
         self.workspace = workspace.resolve()
         self.approve = approve  # called with (path, diff), returns True or False
         self.seen = {}  # each file's bytes as the model last saw them
         self.test_runner = test_runner  # called with nothing, returns a Report
         self.report = None  # the latest test run
+        self.index = index  # finds code by meaning, or None if it is off
 
     def run(self, name, arguments):
         """Carry out one request and return the text to send back."""
@@ -120,6 +128,7 @@ class Tools:
             "list_files": self.list_files,
             "read_lines": self.read_lines,
             "search_text": self.search_text,
+            "semantic_search": self.semantic_search,
         }
         try:
             if name not in handlers:
@@ -242,6 +251,22 @@ class Tools:
         more = len(hits) - MAX_HITS
         note = f"\n... and {more} more. Search for something more specific." if more > 0 else ""
         return "\n".join(hits[:MAX_HITS]) + note
+
+    def semantic_search(self, query):
+        if self.index is None:
+            raise ToolError("Search by meaning is not available. Use search_text.")
+        if not query.strip():
+            raise ToolError("Describe the code you are looking for.")
+        hits = self.index.search(query)
+        if not hits:
+            return "The index holds no Python code yet."
+        return NL.join(
+            f"{path}:{start}-{end} {head} (score {score:.2f})"
+            for path, start, end, _, head, score in hits
+        )
+
+
+NL = chr(10)
 
 
 def whole_number(value, name):

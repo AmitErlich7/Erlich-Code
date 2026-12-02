@@ -90,6 +90,7 @@ def test_offers_the_tools_and_sends_the_request_without_the_file(session):
         "list_files",
         "read_lines",
         "search_text",
+        "semantic_search",
     ]
     assert "main.py" not in system["content"]
     assert user == {"role": "user", "content": "make a two"}

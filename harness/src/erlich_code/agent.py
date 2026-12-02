@@ -10,8 +10,8 @@ from erlich_code.tracing import now
 INSTRUCTIONS = (
     "You are a coding assistant working in a project folder. You are not told "
     "which files to change, so find them: use list_files to see the project, "
-    "search_text to find code by its text, read_lines for part of a file and "
-    "read_file for the whole file. Use apply_diff to change a file you have "
+    "search_text to find code by its text, semantic_search to find code by what "
+    "it does, read_lines for part of a file and read_file for the whole file. Use apply_diff to change a file you have "
     "read, one file at a time, and run_tests to run the test suite; it also "
     "runs after every applied diff. If tests fail, fix the program. You cannot "
     "change the tests. In a diff, start with '--- a/<path>' and '+++ b/<path>' "
