@@ -77,7 +77,7 @@ def test_model_command_rejects_something_that_is_not_a_model_id(
     assert "Not a model ID" in capsys.readouterr().err
 
 
-def test_default_command_goes_back_to_the_model_the_session_began_with(
+def test_default_command_goes_back_to_the_built_in_default(
     tmp_path, typed, openrouter
 ):
     typed("/model acme/other", "one", "/default", "two")
@@ -85,7 +85,7 @@ def test_default_command_goes_back_to_the_model_the_session_began_with(
 
     start(tmp_path, fake, "--model", "vendor/first")
 
-    assert models_used(fake) == ["acme/other", "vendor/first"]
+    assert models_used(fake) == ["acme/other", cli.DEFAULT_MODEL]
 
 
 def test_a_saved_default_is_used_without_asking_and_is_marked(

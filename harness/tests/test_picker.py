@@ -139,7 +139,8 @@ def test_the_chosen_model_is_the_one_called(tmp_path, typed):
         reply = {"content": "```python\nprint(1)\n```"}
         return httpx.Response(200, json={"choices": [{"message": reply}]})
 
-    typed("acme", "1", "write it")
+    # The picker opens only on /model: family, then model, then the request
+    typed("/model", "acme", "1", "write it")
 
     code = main(["--workspace", str(tmp_path)], transport=httpx.MockTransport(handle))
 

@@ -21,6 +21,7 @@ from erlich_code.tools import ToolError, Tools, project_files
 from erlich_code.tracing import Trace
 
 NAME = "Erlich Code"
+DEFAULT_MODEL = "~deepseek/deepseek-v4-flash-latest"
 KEY_VARIABLE = "OPENROUTER_API_KEY"
 TRACE_KEY_VARIABLE = "RESPAN_API_KEY"
 EXIT_WORDS = {"exit", "quit"}
@@ -325,19 +326,15 @@ def main(argv=None, transport=None):
             return 2
 
     print(f"=== {NAME} ===")
-    saved = load_default_model(CONFIG_FILE)
-    if args.model is not None:
-        chosen = args.model
-    else:
-        chosen = saved or choose_model(transport)
-    model = chosen.strip()
+    # The default is the one kept with /assert-default, else the built-in one.
+    # The picker opens only when asked for, with /model.
+    default = load_default_model(CONFIG_FILE) or DEFAULT_MODEL
+    model = (args.model if args.model is not None else default).strip()
     if not model:
         print("No model chosen.", file=sys.stderr)
         return 2
-    # /default goes back to the saved default, or else to where this session began
-    default = saved or model
 
-    print(f"Model: {model}" + (" (default)" if model == saved else ""))
+    print(f"Model: {model}" + (" (default)" if model == default else ""))
     print(f"Workspace: {workspace}")
     print(f"File: {args.file}")
 

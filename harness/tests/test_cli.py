@@ -38,25 +38,30 @@ def test_sends_instructions_and_the_typed_request(tmp_path, typed, openrouter):
     assert len(fake.requests) == 1
 
 
-def test_asks_for_a_model_when_none_is_given(tmp_path, capsys, typed, openrouter):
-    typed("  vendor/typed  ", "say hi")
-
-    code = run(tmp_path, openrouter())
-
-    assert code == 0
-    assert "Model: vendor/typed" in capsys.readouterr().out
-
-
-def test_stops_when_no_model_is_chosen(tmp_path, capsys, typed, openrouter):
-    typed("   ")
+def test_starts_on_the_built_in_default_without_opening_the_picker(
+    tmp_path, capsys, typed, openrouter
+):
+    typed("say hi")
     fake = openrouter()
 
     code = run(tmp_path, fake)
 
+    sent = json.loads(fake.requests[0].content)
+    assert code == 0
+    assert sent["model"] == "~deepseek/deepseek-v4-flash-latest"
+    assert "Model: ~deepseek/deepseek-v4-flash-latest (default)" in capsys.readouterr().out
+    # The model list is only fetched when the picker is asked for
+    assert [request.method for request in fake.requests] == ["POST"]
+
+
+def test_stops_when_the_given_model_is_blank(tmp_path, capsys, typed, openrouter):
+    fake = openrouter()
+
+    code = run(tmp_path, fake, "--model", "   ")
+
     assert code == 2
     assert "No model chosen" in capsys.readouterr().err
-    # Only the model list was requested, never a model call
-    assert [request.method for request in fake.requests] == ["GET"]
+    assert fake.requests == []
 
 
 def test_stops_when_the_key_is_missing(tmp_path, capsys, monkeypatch, openrouter):
