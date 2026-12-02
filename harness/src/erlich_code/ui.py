@@ -10,7 +10,7 @@ import sys
 from contextlib import contextmanager
 
 from prompt_toolkit import PromptSession
-from prompt_toolkit.completion import Completer, Completion
+from prompt_toolkit.completion import Completer, Completion, ThreadedCompleter
 from prompt_toolkit.filters import completion_is_selected, has_completions
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.styles import Style
@@ -18,7 +18,10 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
+from erlich_code.picker import search_models
+
 ACCENT = "#d97757"
+SUGGESTIONS = 8  # model names offered while typing /model
 STYLE = Style.from_dict(
     {
         "prompt": f"{ACCENT} bold",
@@ -49,11 +52,19 @@ def interactive():
 class CommandCompleter(Completer):
     """Offers the slash commands as soon as a line starts with a slash."""
 
-    def __init__(self, commands):
+    def __init__(self, commands, models=None):
         self.commands = commands
+        self.models = models  # called to get the models, which may take a moment
 
     def get_completions(self, document, complete_event):
         typed = document.text_before_cursor
+        if self.models and typed.lower().startswith("/model "):
+            name = typed[len("/model ") :].lstrip()
+            for model in search_models(self.models(), name, SUGGESTIONS):
+                yield Completion(
+                    model.id, start_position=-len(name), display_meta=model.price_label
+                )
+            return
         if not typed.startswith("/") or " " in typed:
             return
         for name, meaning in self.commands.items():
@@ -111,10 +122,11 @@ def command_keys():
     return keys
 
 
-def build_session(commands, input=None, output=None):
+def build_session(commands, input=None, output=None, models=None):
     """The input line. input and output are for tests; None means the terminal."""
     return PromptSession(
-        completer=CommandCompleter(commands),
+        # Threaded, so loading the model list never freezes the typing
+        completer=ThreadedCompleter(CommandCompleter(commands, models)),
         complete_while_typing=True,
         key_bindings=command_keys(),
         style=STYLE,
@@ -128,7 +140,7 @@ def build_session(commands, input=None, output=None):
 _session = None
 
 
-def read_request(commands, status):
+def read_request(commands, status, models=None):
     """Ask for the next request. Raises KeyboardInterrupt or EOFError as input() does.
 
     In a terminal the line sits between two rules, typing a slash opens a live
@@ -137,7 +149,7 @@ def read_request(commands, status):
     if not interactive():
         return input("Request: ")
     if _session is None:
-        _session = build_session(commands)
+        _session = build_session(commands, models=models)
     console = Console()
     console.rule(style="dim")
     return _session.prompt(

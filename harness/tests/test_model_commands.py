@@ -12,7 +12,11 @@ def start(tmp_path, fake, *extra):
 
 def models_used(fake):
     """The model named in each chat request, in order."""
-    return [json.loads(request.content)["model"] for request in fake.requests]
+    return [
+        json.loads(request.content)["model"]
+        for request in fake.requests
+        if request.method == "POST"
+    ]
 
 
 @pytest.fixture
@@ -74,7 +78,7 @@ def test_model_command_rejects_something_that_is_not_a_model_id(
     start(tmp_path, fake, "--model", "vendor/first")
 
     assert models_used(fake) == ["vendor/first"]
-    assert "Not a model ID" in capsys.readouterr().err
+    assert "full model ID" in capsys.readouterr().err
 
 
 def test_default_command_goes_back_to_the_built_in_default(

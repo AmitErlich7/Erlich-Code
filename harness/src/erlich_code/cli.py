@@ -16,7 +16,15 @@ from erlich_code.lookup import QuestionsError, run_lookup
 from erlich_code import ui
 from erlich_code.files import extract_code, is_plain_python_name, write_file
 from erlich_code.openrouter import OpenRouterError, list_models, send
-from erlich_code.picker import MODEL_ID, parse_models, pick_model
+from erlich_code.picker import (
+    MODEL_ID,
+    ModelCatalog,
+    ask,
+    by_number,
+    parse_models,
+    pick_model,
+    search_models,
+)
 from erlich_code.prompts import as_text, build_messages
 from erlich_code.runner import run_tests
 from erlich_code.tools import ToolError, Tools, project_files
@@ -32,7 +40,7 @@ DEFAULT_TEST_TIMEOUT = 30
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 CONFIG_FILE = Path.home() / ".config" / "erlich-code" / "config.json"
 COMMANDS = {
-    "/model": "choose another model for the next requests (or /model <id>)",
+    "/model": "switch model: type part of a name, or nothing to browse",
     "/default": "go back to the default model",
     "/assert-default": "keep the current model as the default for next sessions",
     "/image-generate": "make an image from a description, then return to this model",
@@ -141,6 +149,36 @@ def choose_model(transport=None):
     return pick_model(models)
 
 
+def find_model(name, catalog):
+    """The model ID the user means by this name, or "" after saying why not."""
+    models = catalog.get()
+    if not models:
+        if MODEL_ID.fullmatch(name):
+            print(f"{catalog.error} Using {name} as typed.", file=sys.stderr)
+            return name
+        print(f"{catalog.error} Type the full model ID.", file=sys.stderr)
+        return ""
+    if name in {model.id for model in models}:
+        return name
+
+    found = search_models(models, name)
+    if not found:
+        print(
+            f"No model that supports tools matches {name!r}. "
+            "Try part of a name, such as deepseek or gemini flash."
+        )
+        return ""
+    if len(found) == 1:
+        print(f"Found {found[0].id}")
+        return found[0].id
+
+    print(f"Models matching {name!r}:")
+    for number, model in enumerate(found, 1):
+        print(f"{number:4}. {model.id}  {model.price_label}")
+    chosen = by_number(ask("Model number (Enter to cancel): "), found)
+    return chosen.id if chosen else ""
+
+
 def make_image(description, model, api_key, workspace, transport=None):
     """Switch to the image model, make and save one image, then switch back."""
     if not description:
@@ -167,13 +205,18 @@ def make_image(description, model, api_key, workspace, transport=None):
         print(f"Model: {model} (back to the model you were using)")
 
 
-def run_command(text, model, default, transport=None, api_key=None, workspace=None):
+def run_command(
+    text, model, default, transport=None, api_key=None, workspace=None, catalog=None
+):
     """Carry out a slash command. Return the model and default to use next."""
     command, _, argument = text.partition(" ")
     command, argument = command.lower(), argument.strip()
 
     if command == "/model":
-        chosen = argument or choose_model(transport).strip()
+        if argument:
+            chosen = find_model(argument, catalog or ModelCatalog(transport))
+        else:
+            chosen = choose_model(transport).strip()
         if not chosen:
             print(f"Model unchanged: {model}")
         elif not MODEL_ID.fullmatch(chosen):
@@ -375,13 +418,15 @@ def main(argv=None, transport=None):
     if check:
         return run_comparison(api_key, model, target, check, transport)
 
+    catalog = ModelCatalog(transport)
+
     def status():
         return f"{model}  {ui.glyph('·', '-')}  {workspace.name}"
 
     print("Type a request, or /help for commands. To quit, type exit or press Enter.")
     while True:
         try:
-            request = ui.read_request(COMMANDS, status).strip()
+            request = ui.read_request(COMMANDS, status, catalog.get).strip()
         except (KeyboardInterrupt, EOFError):
             print()
             break
@@ -389,7 +434,7 @@ def main(argv=None, transport=None):
             break
         if request.startswith("/"):
             model, default = run_command(
-                request, model, default, transport, api_key, workspace
+                request, model, default, transport, api_key, workspace, catalog
             )
             continue
         handle_request(api_key, model, target, request, args, transport)
