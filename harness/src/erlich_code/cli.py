@@ -14,7 +14,7 @@ from erlich_code.openrouter import OpenRouterError, list_models, send
 from erlich_code.picker import parse_models, pick_model
 from erlich_code.prompts import as_text, build_messages
 from erlich_code.runner import run_tests
-from erlich_code.tools import Tools
+from erlich_code.tools import Tools, project_files
 from erlich_code.tracing import Trace
 
 NAME = "Erlich Code"
@@ -61,7 +61,7 @@ def build_parser():
     parser.add_argument(
         "--file",
         default="main.py",
-        help="File in the workspace to create or change (default: main.py).",
+        help="File to create in an empty workspace (default: main.py).",
     )
     parser.add_argument(
         "--whole-file",
@@ -116,7 +116,11 @@ def choose_model(transport=None):
 
 def handle_request(api_key, model, target, request, args, transport=None):
     """Change an existing file with tools, or write a whole file."""
-    if target.exists() and not args.whole_file:
+    # The model finds its own files, so any existing Python project uses tools
+    in_project = target.exists() or any(
+        name.endswith(".py") for name in project_files(target.parent)
+    )
+    if in_project and not args.whole_file:
         tools = Tools(
             target.parent,
             approver(args.auto),
@@ -126,7 +130,6 @@ def handle_request(api_key, model, target, request, args, transport=None):
         run_agent(
             api_key,
             model,
-            target.name,
             request,
             tools,
             args.max_calls,

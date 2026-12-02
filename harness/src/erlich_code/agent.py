@@ -8,14 +8,17 @@ from erlich_code.tools import DEFINITIONS
 from erlich_code.tracing import now
 
 INSTRUCTIONS = (
-    "You are a coding assistant working in a project folder. The file to work "
-    "on is {name}. Use read_file to see it and apply_diff to change it. Use "
-    "run_tests to run the test suite; it also runs after every applied diff. If "
-    "tests fail, fix the program. You cannot change the tests. In a "
-    "diff, start with '--- a/{name}' and '+++ b/{name}', give correct @@ line "
-    "numbers and counts, keep 3 unchanged lines around each change, and start "
-    "every unchanged line with a space. When the work is done, reply with a "
-    "short summary and no tool call. Do not claim success while tests fail."
+    "You are a coding assistant working in a project folder. You are not told "
+    "which files to change, so find them: use list_files to see the project, "
+    "search_text to find code by its text, read_lines for part of a file and "
+    "read_file for the whole file. Use apply_diff to change a file you have "
+    "read, one file at a time, and run_tests to run the test suite; it also "
+    "runs after every applied diff. If tests fail, fix the program. You cannot "
+    "change the tests. In a diff, start with '--- a/<path>' and '+++ b/<path>' "
+    "using the file's path from list_files, give correct @@ line numbers and "
+    "counts, keep 3 unchanged lines around each change, and start every "
+    "unchanged line with a space. When the work is done, reply with a short "
+    "summary and no tool call. Do not claim success while tests fail."
 )
 
 
@@ -35,10 +38,12 @@ def parse_call(call):
 def describe(name, arguments):
     """One line saying what the model asked for."""
     try:
-        path = json.loads(arguments)["path"]
-    except (TypeError, ValueError, KeyError):
-        path = "?"
-    return f"Tool: {name}({path!s})"
+        values = json.loads(arguments)
+        # A diff is shown separately, so only its path is named here
+        shown = ", ".join(str(v) for k, v in values.items() if k != "diff")
+    except (TypeError, ValueError, AttributeError):
+        shown = "?"
+    return f"Tool: {name}({shown})"
 
 
 def converse(api_key, model, messages, tools, max_calls, trace, transport):
@@ -93,12 +98,10 @@ def converse(api_key, model, messages, tools, max_calls, trace, transport):
     return calls, changes, "reached the call limit"
 
 
-def run_agent(
-    api_key, model, filename, request, tools, max_calls, trace, transport=None
-):
+def run_agent(api_key, model, request, tools, max_calls, trace, transport=None):
     """Carry out one request with the tools, then report how it went."""
     messages = [
-        {"role": "system", "content": INSTRUCTIONS.format(name=filename)},
+        {"role": "system", "content": INSTRUCTIONS},
         {"role": "user", "content": request},
     ]
     print(f"Call limit: {max_calls}")

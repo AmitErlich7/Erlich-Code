@@ -1,11 +1,46 @@
 """The tools a model may call. Every request is checked before it runs."""
 
 import json
+import os
+from pathlib import Path, PurePosixPath
 
 from erlich_code.patch import PatchError, apply_patch, patched
 from erlich_code.prompts import as_text
 
 MAX_BYTES = 200_000
+MAX_LISTED = 500
+MAX_HITS = 100
+MAX_LINES = 400
+# Never listed, searched or read: caches, dependencies, Git data and secrets
+SKIPPED_FOLDERS = {"__pycache__", "node_modules", "venv", "build", "dist"}
+SKIPPED_SUFFIXES = {".pyc", ".pyo", ".pem", ".key"}
+
+
+def is_skipped(parts):
+    """True if a path inside the workspace is hidden, generated or a dependency."""
+    return any(
+        part.startswith(".") or part in SKIPPED_FOLDERS or part.endswith(".egg-info")
+        for part in parts
+    ) or PurePosixPath(parts[-1]).suffix in SKIPPED_SUFFIXES
+
+
+def project_files(workspace):
+    """Every file the tools may show, as sorted paths with forward slashes."""
+    found = []
+    for folder, names, files in os.walk(workspace):
+        relative = Path(folder).relative_to(workspace)
+        base = relative.parts
+        # Links could lead out of the workspace, so they are never followed
+        names[:] = sorted(
+            name
+            for name in names
+            if not is_skipped((*base, name)) and not os.path.islink(os.path.join(folder, name))
+        )
+        for name in files:
+            parts = (*base, name)
+            if not is_skipped(parts) and not os.path.islink(os.path.join(folder, name)):
+                found.append("/".join(parts))
+    return sorted(found)
 
 
 def definition(name, description, **parameters):
@@ -27,7 +62,7 @@ def definition(name, description, **parameters):
     }
 
 
-PATH_HELP = "File name inside the workspace, for example main.py"
+PATH_HELP = "File path inside the workspace, for example main.py or app/util.py"
 DEFINITIONS = [
     definition("read_file", "Return the contents of a file.", path=PATH_HELP),
     definition(
@@ -41,6 +76,23 @@ DEFINITIONS = [
         "run_tests",
         "Run the project's full unit test suite and return the results. It "
         "also runs by itself after every applied diff.",
+    ),
+    definition(
+        "list_files",
+        "List the project's files, one path per line, with their line counts.",
+    ),
+    definition(
+        "read_lines",
+        "Return some lines of a file, each with its line number.",
+        path=PATH_HELP,
+        start="First line to return, counting from 1",
+        end="Last line to return",
+    ),
+    definition(
+        "search_text",
+        "Search every file for text, ignoring case. Each hit is returned as "
+        "path:line: the matching line.",
+        text="The exact text to look for, not a pattern",
     ),
 ]
 
@@ -65,6 +117,9 @@ class Tools:
             "read_file": self.read_file,
             "apply_diff": self.apply_diff,
             "run_tests": self.run_tests,
+            "list_files": self.list_files,
+            "read_lines": self.read_lines,
+            "search_text": self.search_text,
         }
         try:
             if name not in handlers:
@@ -92,17 +147,30 @@ class Tools:
         return {key: values[key] for key in required}
 
     def resolve(self, path):
-        """The file for this path, only if it sits directly in the workspace."""
-        # No folders yet, no hidden files such as .env, no Windows stream names
-        plain = path and not path.startswith(".") and not set(path) & set("/\\:\0")
-        if not plain:
-            raise ToolError(f"Not an allowed file name in the workspace: {path!r}")
+        """The file for this path, only if it sits inside the workspace."""
+        # No drive letters, no Windows stream names, no climbing out with ..
+        parts = path.split("/")
+        plain = path and not set(path) & set("\\:\0") and not path.startswith("/")
+        if not plain or {"", ".", ".."} & set(parts) or is_skipped(parts):
+            raise ToolError(f"Not an allowed file path in the workspace: {path!r}")
         file = (self.workspace / path).resolve()
-        if file.parent != self.workspace:  # a link pointing elsewhere
+        if self.workspace not in file.parents:  # a link pointing elsewhere
             raise ToolError(f"{path} leads outside the workspace.")
+        if is_skipped(file.relative_to(self.workspace).parts):
+            raise ToolError(f"Not an allowed file path in the workspace: {path!r}")
         if not file.is_file():
             raise ToolError(f"There is no file called {path}.")
         return file
+
+    def name_of(self, file):
+        return file.relative_to(self.workspace).as_posix()
+
+    def text_of(self, path):
+        """The path's text with plain newlines, and the file it came from."""
+        file = self.resolve(path)
+        if file.stat().st_size > MAX_BYTES:
+            raise ToolError(f"{path} is too large to read.")
+        return as_text(file.read_bytes()), file
 
     def read_file(self, path):
         file = self.resolve(path)
@@ -122,10 +190,11 @@ class Tools:
             raise ToolError(f"{path} changed since it was read. Read it again.")
 
         # Try it on a copy first, so only a diff that applies is offered
-        patched(file.name, original, diff)
+        name = self.name_of(file)
+        patched(name, original, diff)
         if not self.approve(path, diff):
             return f"The user declined the change to {path}. It is unchanged."
-        apply_patch(file, original, diff)
+        apply_patch(file, original, diff, name)
         self.seen[file] = file.read_bytes()
         # Every edit is checked by the whole suite before it can count
         return f"Applied the diff to {path}.\n{self.run_tests()}"
@@ -133,3 +202,49 @@ class Tools:
     def run_tests(self):
         self.report = self.test_runner()
         return self.report.for_model()
+
+    def list_files(self):
+        lines = []
+        for path in project_files(self.workspace)[:MAX_LISTED]:
+            try:
+                count = len(as_text((self.workspace / path).read_bytes()).splitlines())
+                lines.append(f"{path} ({count} lines)")
+            except (OSError, UnicodeDecodeError):
+                lines.append(f"{path} (not text)")
+        return "\n".join(lines) or "The workspace has no files yet."
+
+    def read_lines(self, path, start, end):
+        first, last = whole_number(start, "start"), whole_number(end, "end")
+        if first < 1 or last < first:
+            raise ToolError("Give start and end as line numbers, with start at least 1.")
+        lines = self.text_of(path)[0].splitlines()
+        if first > len(lines):
+            raise ToolError(f"{path} has only {len(lines)} lines.")
+        last = min(last, first + MAX_LINES - 1, len(lines))
+        shown = [f"{number}: {lines[number - 1]}" for number in range(first, last + 1)]
+        return f"{path} lines {first}-{last} of {len(lines)}:\n" + "\n".join(shown)
+
+    def search_text(self, text):
+        if not text.strip():
+            raise ToolError("Give some text to search for.")
+        needle = text.lower()
+        hits = []
+        for path in project_files(self.workspace):
+            try:
+                lines = self.text_of(path)[0].splitlines()
+            except (ToolError, OSError, UnicodeDecodeError):
+                continue  # too large or not text
+            for number, line in enumerate(lines, 1):
+                if needle in line.lower():
+                    hits.append(f"{path}:{number}: {line.strip()}")
+        if not hits:
+            return f"No matches for {text!r}."
+        more = len(hits) - MAX_HITS
+        note = f"\n... and {more} more. Search for something more specific." if more > 0 else ""
+        return "\n".join(hits[:MAX_HITS]) + note
+
+
+def whole_number(value, name):
+    if not value.strip().isdecimal():
+        raise ToolError(f"The argument {name!r} must be a whole number.")
+    return int(value)

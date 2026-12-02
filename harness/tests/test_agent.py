@@ -83,8 +83,15 @@ def test_offers_the_tools_and_sends_the_request_without_the_file(session):
     first = session.sent[0]
     names = [tool["function"]["name"] for tool in first["tools"]]
     system, user = first["messages"]
-    assert names == ["read_file", "apply_diff", "run_tests"]
-    assert "main.py" in system["content"]
+    assert names == [
+        "read_file",
+        "apply_diff",
+        "run_tests",
+        "list_files",
+        "read_lines",
+        "search_text",
+    ]
+    assert "main.py" not in system["content"]
     assert user == {"role": "user", "content": "make a two"}
 
 

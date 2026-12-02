@@ -12,8 +12,11 @@ class PatchError(Exception):
     """A diff that was not applied, with the reason."""
 
 
-def apply_patch(target, original, diff):
-    """Apply the diff to target, which must still hold the bytes in original."""
+def apply_patch(target, original, diff, name=None):
+    """Apply the diff to target, which must still hold the bytes in original.
+
+    name is the file's path inside the project, as the diff spells it.
+    """
     try:
         current = target.read_bytes()
     except OSError as error:
@@ -21,7 +24,7 @@ def apply_patch(target, original, diff):
     if current != original:
         raise PatchError(f"{target.name} changed since it was read.")
 
-    target.write_bytes(patched(target.name, original, diff))
+    target.write_bytes(patched(name or target.name, original, diff))
 
 
 def patched(name, original, diff):
@@ -36,11 +39,16 @@ def patched(name, original, diff):
 
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder) / name
+        copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_bytes(text)
         run_git_apply(folder, diff)
 
         # Anything but a changed copy means the diff did more than edit the file
-        entries = [path.name for path in Path(folder).iterdir()]
+        entries = [
+            path.relative_to(folder).as_posix()
+            for path in Path(folder).rglob("*")
+            if not path.is_dir()
+        ]
         if entries != [name] or copy.is_symlink() or not copy.is_file():
             raise PatchError(f"The diff may only edit {name}.")
         result = copy.read_bytes()
