@@ -56,7 +56,7 @@ def positive_int(text):
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        prog="erlich",
+        prog="erlich-code",
         description=f"{NAME}: a terminal coding assistant.",
         epilog=f"Set {KEY_VARIABLE} in your environment or in {ENV_FILE}.",
     )

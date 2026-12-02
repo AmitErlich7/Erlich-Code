@@ -9,6 +9,7 @@ dependencies = [
 ]
 
 [project.scripts]
+erlich-code = "erlich_code.cli:main"
 erlich = "erlich_code.cli:main"
 
 [dependency-groups]
