@@ -111,13 +111,14 @@ class ToolError(Exception):
 class Tools:
     """Runs tool requests against one workspace folder."""
 
-    def __init__(self, workspace, approve, test_runner, index=None):
+    def __init__(self, workspace, approve, test_runner, index=None, history=None):
         self.workspace = workspace.resolve()
         self.approve = approve  # called with (path, diff), returns True or False
         self.seen = {}  # each file's bytes as the model last saw them
         self.test_runner = test_runner  # called with nothing, returns a Report
         self.report = None  # the latest test run
         self.index = index  # finds code by meaning, or None if it is off
+        self.history = history  # remembers each edit for /undo, or None
 
     def run(self, name, arguments):
         """Carry out one request and return the text to send back."""
@@ -205,6 +206,8 @@ class Tools:
             return f"The user declined the change to {path}. It is unchanged."
         apply_patch(file, original, diff, name)
         self.seen[file] = file.read_bytes()
+        if self.history is not None:
+            self.history.record(name, original, self.seen[file])
         # Every edit is checked by the whole suite before it can count
         return f"Applied the diff to {path}.\n{self.run_tests()}"
 

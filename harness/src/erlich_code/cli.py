@@ -29,6 +29,7 @@ from erlich_code.prompts import as_text, build_messages
 from erlich_code.runner import run_tests
 from erlich_code.tools import ToolError, Tools, project_files
 from erlich_code.tracing import Trace
+from erlich_code.undo import UndoLog
 
 NAME = "Erlich Code"
 DEFAULT_MODEL = "~deepseek/deepseek-v4-flash-latest"
@@ -43,6 +44,7 @@ COMMANDS = {
     "/model": "switch model: type part of a name, or nothing to browse",
     "/default": "go back to the default model",
     "/assert-default": "keep the current model as the default for next sessions",
+    "/undo": "undo the last request's changes (/undo list shows them)",
     "/thinking": "show or hide the model's thinking",
     "/sound": "turn the drums and trumpet on or off",
     "/image-generate": "make an image from a description, then return to this model",
@@ -186,7 +188,7 @@ def find_model(name, catalog):
     return chosen.id if chosen else ""
 
 
-def make_image(description, model, api_key, workspace, transport=None):
+def make_image(description, model, api_key, workspace, transport=None, history=None):
     """Switch to the image model, make and save one image, then switch back."""
     if not description:
         print("Usage: /image-generate <what the image should show>")
@@ -195,10 +197,14 @@ def make_image(description, model, api_key, workspace, transport=None):
         print(f"The description is too long (over {MAX_PROMPT_CHARS} characters).")
         return
     print(f"Model: {IMAGE_MODEL} (image generation)")
+    if history is not None:
+        history.begin(f"/image-generate {description}")
     try:
         with ui.waiting_for_answer(), ui.thinking("Generating the image..."):
             picture = generate_image(api_key, IMAGE_MODEL, description, transport)
         path = save_image(workspace, description, picture)
+        if history is not None:
+            history.record(path, None, picture.data)
     except OpenRouterError as error:
         print(error, file=sys.stderr)
     except OSError as error:
@@ -214,7 +220,8 @@ def make_image(description, model, api_key, workspace, transport=None):
 
 
 def run_command(
-    text, model, default, transport=None, api_key=None, workspace=None, catalog=None
+    text, model, default, transport=None, api_key=None, workspace=None, catalog=None,
+    history=None,
 ):
     """Carry out a slash command. Return the model and default to use next."""
     command, _, argument = text.partition(" ")
@@ -252,7 +259,16 @@ def run_command(
         if sounds.last_error:
             print(f"The last sound did not play: {sounds.last_error}")
     elif command == "/image-generate":
-        make_image(argument, model, api_key, workspace, transport)
+        make_image(argument, model, api_key, workspace, transport, history)
+    elif command == "/undo":
+        if history is None:
+            print("Nothing to undo.")
+        elif argument.lower() == "list":
+            print(chr(10).join(history.describe()) or "Nothing to undo.")
+        elif argument:
+            print("Usage: /undo or /undo list")
+        else:
+            print(history.undo(workspace)[1])
     elif command == "/help":
         for name, meaning in COMMANDS.items():
             print(f"  {name}  {meaning}")
@@ -261,7 +277,9 @@ def run_command(
     return model, default
 
 
-def handle_request(api_key, model, target, request, args, transport=None):
+def handle_request(
+    api_key, model, target, request, args, transport=None, history=None
+):
     """Change an existing file with tools, or write a whole file."""
     # The model finds its own files, so any existing Python project uses tools
     in_project = target.exists() or any(
@@ -273,6 +291,7 @@ def handle_request(api_key, model, target, request, args, transport=None):
             approver(args.auto),
             lambda: run_tests(target.parent, args.test_timeout),
             CodeIndex(target.parent, OllamaEmbedder()),
+            history,
         )
         trace = Trace(model, request)
         run_agent(
@@ -295,6 +314,7 @@ def handle_request(api_key, model, target, request, args, transport=None):
             print(f"Could not read {target}: {error}", file=sys.stderr)
             return
 
+    before = target.read_bytes() if target.exists() else None
     messages = build_messages(target.name, current, request, use_diff=False)
     try:
         with ui.thinking(f"Calling {model}..."):
@@ -305,7 +325,10 @@ def handle_request(api_key, model, target, request, args, transport=None):
 
     print(f"Model call: {reply.summary()}")
     ui.celebrate()
-    if save_reply(target, reply.text) and (target.parent / "tests").is_dir():
+    saved = save_reply(target, reply.text)
+    if saved and history is not None:
+        history.record(target.name, before, target.read_bytes())
+    if saved and (target.parent / "tests").is_dir():
         report = run_tests(target.parent, args.test_timeout)
         print(report.text())
         print(report.verdict())
@@ -439,6 +462,7 @@ def main(argv=None, transport=None):
         return run_comparison(api_key, model, target, check, transport)
 
     catalog = ModelCatalog(transport)
+    history = UndoLog()
 
     def status():
         return f"{model}  {ui.glyph('·', '-')}  {workspace.name}"
@@ -454,9 +478,11 @@ def main(argv=None, transport=None):
             break
         if request.startswith("/"):
             model, default = run_command(
-                request, model, default, transport, api_key, workspace, catalog
+                request, model, default, transport, api_key, workspace, catalog,
+                history,
             )
             continue
+        history.begin(request)
         with ui.waiting_for_answer():
-            handle_request(api_key, model, target, request, args, transport)
+            handle_request(api_key, model, target, request, args, transport, history)
     return 0
