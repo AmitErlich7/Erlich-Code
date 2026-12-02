@@ -12,6 +12,7 @@ from erlich_code.compare import compare
 from erlich_code.config import load_default_model, save_default_model
 from erlich_code.index import CodeIndex, OllamaEmbedder
 from erlich_code.lookup import QuestionsError, run_lookup
+from erlich_code import ui
 from erlich_code.files import extract_code, is_plain_python_name, write_file
 from erlich_code.openrouter import OpenRouterError, list_models, send
 from erlich_code.picker import MODEL_ID, parse_models, pick_model
@@ -257,7 +258,7 @@ def approver(auto):
     """The approval step: show the diff and, unless auto, ask the user."""
 
     def approve(path, diff):
-        print(diff, end="" if diff.endswith(chr(10)) else chr(10))
+        ui.show_diff(diff)
         if auto:
             return True
         try:
@@ -325,7 +326,7 @@ def main(argv=None, transport=None):
             print(problem, file=sys.stderr)
             return 2
 
-    print(f"=== {NAME} ===")
+    ui.show_title(NAME)
     # The default is the one kept with /assert-default, else the built-in one.
     # The picker opens only when asked for, with /model.
     default = load_default_model(CONFIG_FILE) or DEFAULT_MODEL
@@ -334,9 +335,7 @@ def main(argv=None, transport=None):
         print("No model chosen.", file=sys.stderr)
         return 2
 
-    print(f"Model: {model}" + (" (default)" if model == default else ""))
-    print(f"Workspace: {workspace}")
-    print(f"File: {args.file}")
+    ui.show_session(model, workspace, args.file, model == default)
 
     api_key = read_api_key()
     if not api_key:
@@ -346,10 +345,13 @@ def main(argv=None, transport=None):
     if check:
         return run_comparison(api_key, model, target, check, transport)
 
+    def status():
+        return f"{model}  {ui.glyph('·', '-')}  {workspace.name}"
+
     print("Type a request, or /help for commands. To quit, type exit or press Enter.")
     while True:
         try:
-            request = input("Request: ").strip()
+            request = ui.read_request(COMMANDS, status).strip()
         except (KeyboardInterrupt, EOFError):
             print()
             break

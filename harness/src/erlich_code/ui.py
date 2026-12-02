@@ -1,0 +1,178 @@
+"""The terminal look, in the style of Claude Code: a title panel, a ruled input
+line with a live command menu and a status line, a spinner while the model
+works, and coloured diffs.
+
+Everything falls back to plain text when the input or output is not a terminal
+(a pipe, a log file, the tests), so scripts and tests see the same lines as before.
+"""
+
+import sys
+from contextlib import contextmanager
+
+from prompt_toolkit import PromptSession
+from prompt_toolkit.completion import Completer, Completion
+from prompt_toolkit.filters import completion_is_selected, has_completions
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.styles import Style
+from rich.console import Console
+from rich.panel import Panel
+from rich.text import Text
+
+ACCENT = "#d97757"
+STYLE = Style.from_dict(
+    {
+        "prompt": f"{ACCENT} bold",
+        "bottom-toolbar": "noreverse #888888",
+        "completion-menu": "bg:default #888888",
+        "completion-menu.completion": "bg:default #888888",
+        "completion-menu.completion.current": f"bg:default {ACCENT} bold",
+        "completion-menu.meta.completion": "bg:default #666666",
+        "completion-menu.meta.completion.current": "bg:default #aaaaaa",
+    }
+)
+
+
+def glyph(symbol, fallback):
+    """The symbol, or plain ASCII when this terminal's encoding cannot show it."""
+    try:
+        symbol.encode(sys.stdout.encoding or "ascii")
+    except (UnicodeEncodeError, LookupError):
+        return fallback
+    return symbol
+
+
+def interactive():
+    """True when a person is at a terminal, not a pipe or a test."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+class CommandCompleter(Completer):
+    """Offers the slash commands as soon as a line starts with a slash."""
+
+    def __init__(self, commands):
+        self.commands = commands
+
+    def get_completions(self, document, complete_event):
+        typed = document.text_before_cursor
+        if not typed.startswith("/") or " " in typed:
+            return
+        for name, meaning in self.commands.items():
+            if name.startswith(typed.lower()):
+                yield Completion(name, start_position=-len(typed), display_meta=meaning)
+
+
+def show_title(name):
+    if interactive():
+        Console().print(Text(f"{glyph('✻', '*')} {name}", style=f"bold {ACCENT}"))
+    else:
+        print(f"=== {name} ===")
+
+
+def show_session(model, workspace, file, is_default):
+    """The model, workspace and file this session works with."""
+    suffix = " (default)" if is_default else ""
+    if not interactive():
+        print(f"Model: {model}{suffix}")
+        print(f"Workspace: {workspace}")
+        print(f"File: {file}")
+        return
+    body = Text()
+    body.append("Model      ", style="dim")
+    body.append(f"{model}{suffix}\n")
+    body.append("Workspace  ", style="dim")
+    body.append(f"{workspace}\n")
+    body.append("File       ", style="dim")
+    body.append(str(file))
+    Console().print(Panel(body, border_style=ACCENT, expand=False, padding=(0, 2)))
+
+
+def command_keys():
+    """Tab fills in the command; Enter on a highlighted command accepts it
+    instead of sending the line, so a second Enter runs it."""
+    keys = KeyBindings()
+
+    @keys.add("tab")
+    def next_match(event):
+        buffer = event.current_buffer
+        if buffer.complete_state:
+            buffer.complete_next()
+        else:
+            buffer.start_completion(select_first=True)
+
+    @keys.add("s-tab")
+    def previous_match(event):
+        if event.current_buffer.complete_state:
+            event.current_buffer.complete_previous()
+
+    @keys.add("enter", filter=has_completions & completion_is_selected)
+    def accept_match(event):
+        event.current_buffer.complete_state = None
+
+    return keys
+
+
+def build_session(commands, input=None, output=None):
+    """The input line. input and output are for tests; None means the terminal."""
+    return PromptSession(
+        completer=CommandCompleter(commands),
+        complete_while_typing=True,
+        key_bindings=command_keys(),
+        style=STYLE,
+        # Room below the line for the menu, even when it sits at the screen's bottom
+        reserve_space_for_menu=8,
+        input=input,
+        output=output,
+    )
+
+
+_session = None
+
+
+def read_request(commands, status):
+    """Ask for the next request. Raises KeyboardInterrupt or EOFError as input() does.
+
+    In a terminal the line sits between two rules, typing a slash opens a live
+    menu of commands, and a status line under it shows status()."""
+    global _session
+    if not interactive():
+        return input("Request: ")
+    if _session is None:
+        _session = build_session(commands)
+    console = Console()
+    console.rule(style="dim")
+    return _session.prompt(
+        [("class:prompt", glyph("❯", ">") + " ")],
+        bottom_toolbar=lambda: f" {status()}  {glyph('·', '-')}  / for commands",
+    )
+
+
+@contextmanager
+def thinking(label):
+    """A spinner while something slow runs. Silent when not in a terminal."""
+    if not interactive():
+        yield
+        return
+    with Console().status(
+        f"[{ACCENT}]{label}[/]", spinner=glyph("⠋", "") and "dots" or "line"
+    ):
+        yield
+
+
+def show_diff(diff):
+    """Print a diff, with additions in green and removals in red in a terminal."""
+    if not interactive():
+        print(diff, end="" if diff.endswith(chr(10)) else chr(10))
+        return
+    console = Console()
+    for line in diff.splitlines():
+        if line.startswith(("+++", "---")):
+            style = "bold"
+        elif line.startswith("+"):
+            style = "green"
+        elif line.startswith("-"):
+            style = "red"
+        elif line.startswith("@@"):
+            style = "cyan"
+        else:
+            style = ""
+        console.print(Text(line, style=style))

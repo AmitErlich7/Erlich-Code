@@ -3,6 +3,7 @@
 import json
 import sys
 
+from erlich_code import ui
 from erlich_code.openrouter import OpenRouterError, send
 from erlich_code.tools import DEFINITIONS
 from erlich_code.tracing import now
@@ -53,9 +54,10 @@ def converse(api_key, model, messages, tools, max_calls, trace, transport):
         calls += 1
         started = now()
         try:
-            reply = send(
-                api_key, model, messages, transport=transport, tools=DEFINITIONS
-            )
+            with ui.thinking(f"Calling {model}..."):
+                reply = send(
+                    api_key, model, messages, transport=transport, tools=DEFINITIONS
+                )
         except OpenRouterError as error:
             trace.model_call(started, messages, error=error)
             print(error, file=sys.stderr)
