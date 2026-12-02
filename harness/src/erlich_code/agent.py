@@ -2,6 +2,8 @@
 
 import json
 import sys
+from dataclasses import dataclass
+from time import perf_counter
 
 from erlich_code import ui
 from erlich_code.openrouter import OpenRouterError, send
@@ -21,6 +23,24 @@ INSTRUCTIONS = (
     "unchanged line with a space. When the work is done, reply with a short "
     "summary and no tool call. Do not claim success while tests fail."
 )
+
+
+@dataclass
+class Run:
+    """How one request went. None means the model did not report it."""
+
+    calls: int
+    changes: int
+    reason: str
+    seconds: float
+    output_tokens: int | None
+    cost: float | None
+    verified: bool  # the model finished and the last test run passed
+
+
+def total(values):
+    """Add the values up, unless any of them is missing."""
+    return None if None in values else sum(values)
 
 
 def parse_call(call):
@@ -69,8 +89,10 @@ def summarize(name, result):
 
 
 def converse(api_key, model, messages, tools, max_calls, trace, transport):
-    """Run the loop. Return (calls made, changes applied, why it stopped)."""
+    """Run the loop. Return (calls made, changes applied, why it stopped,
+    each call's output tokens, each call's cost)."""
     calls = changes = 0
+    tokens, costs = [], []
     while calls < max_calls:
         calls += 1
         started = now()
@@ -82,7 +104,11 @@ def converse(api_key, model, messages, tools, max_calls, trace, transport):
         except OpenRouterError as error:
             trace.model_call(started, messages, error=error)
             print(error, file=sys.stderr)
-            return calls, changes, "a model call failed"
+            tokens.append(None)
+            costs.append(None)
+            return calls, changes, "a model call failed", tokens, costs
+        tokens.append(reply.output_tokens)
+        costs.append(reply.cost)
         span = trace.model_call(started, messages, reply=reply)
         print(f"Model call {calls}: {reply.summary()}")
         # Text beside tool calls is the model thinking aloud; text without them
@@ -94,10 +120,10 @@ def converse(api_key, model, messages, tools, max_calls, trace, transport):
             print(reply.text)
 
         if not reply.tool_calls:
-            return calls, changes, "the model finished"
+            return calls, changes, "the model finished", tokens, costs
         requested = [parse_call(call) for call in reply.tool_calls]
         if None in requested:
-            return calls, changes, "the model sent an unusable tool call"
+            return calls, changes, "the model sent an unusable tool call", tokens, costs
 
         # The model's request goes back first, then one result for each call ID
         messages.append(reply.message)
@@ -127,19 +153,21 @@ def converse(api_key, model, messages, tools, max_calls, trace, transport):
                 {"role": "tool", "tool_call_id": call_id, "content": result}
             )
 
-    return calls, changes, "reached the call limit"
+    return calls, changes, "reached the call limit", tokens, costs
 
 
 def run_agent(api_key, model, request, tools, max_calls, trace, transport=None):
-    """Carry out one request with the tools, then report how it went."""
+    """Carry out one request with the tools, report how it went and return a Run."""
     messages = [
         {"role": "system", "content": INSTRUCTIONS},
         {"role": "user", "content": request},
     ]
     print(f"Call limit: {max_calls}")
-    calls, changes, reason = converse(
+    started = perf_counter()
+    calls, changes, reason, tokens, costs = converse(
         api_key, model, messages, tools, max_calls, trace, transport
     )
+    seconds = perf_counter() - started
     summary = f"Model calls: {calls} of {max_calls}. Changes applied: {changes}."
     ending = f"{summary} Stopped: {reason}."
     succeeded = reason == "the model finished"
@@ -154,3 +182,6 @@ def run_agent(api_key, model, request, tools, max_calls, trace, transport=None):
     if reason == "the model finished":
         ui.celebrate()  # the answer has arrived; the verdict above says how it went
     trace.finish(ending, ok=succeeded)
+    return Run(
+        calls, changes, reason, seconds, total(tokens), total(costs), succeeded
+    )
