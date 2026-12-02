@@ -11,6 +11,8 @@ def fake_key(monkeypatch, tmp_path):
     # Without this, a real key would send test traces to Respan
     monkeypatch.delenv("RESPAN_API_KEY", raising=False)
     monkeypatch.setattr(cli, "ENV_FILE", tmp_path / "test.env")
+    # Tests must never read or change the real saved default model
+    monkeypatch.setattr(cli, "CONFIG_FILE", tmp_path / "config" / "config.json")
 
 
 class FakeOpenRouter(httpx.MockTransport):

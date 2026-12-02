@@ -9,11 +9,12 @@ from dotenv import dotenv_values
 
 from erlich_code.agent import run_agent
 from erlich_code.compare import compare
+from erlich_code.config import load_default_model, save_default_model
 from erlich_code.index import CodeIndex, OllamaEmbedder
 from erlich_code.lookup import QuestionsError, run_lookup
 from erlich_code.files import extract_code, is_plain_python_name, write_file
 from erlich_code.openrouter import OpenRouterError, list_models, send
-from erlich_code.picker import parse_models, pick_model
+from erlich_code.picker import MODEL_ID, parse_models, pick_model
 from erlich_code.prompts import as_text, build_messages
 from erlich_code.runner import run_tests
 from erlich_code.tools import ToolError, Tools, project_files
@@ -26,6 +27,13 @@ EXIT_WORDS = {"exit", "quit"}
 DEFAULT_MAX_CALLS = 8
 DEFAULT_TEST_TIMEOUT = 30
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+CONFIG_FILE = Path.home() / ".config" / "erlich-code" / "config.json"
+COMMANDS = {
+    "/model": "choose another model for the next requests (or /model <id>)",
+    "/default": "go back to the default model",
+    "/assert-default": "keep the current model as the default for next sessions",
+    "/help": "show these commands",
+}
 
 
 def read_api_key(variable=KEY_VARIABLE):
@@ -127,6 +135,39 @@ def choose_model(transport=None):
         print(error, file=sys.stderr)
         return input("OpenRouter model ID: ")
     return pick_model(models)
+
+
+def run_command(text, model, default, transport=None):
+    """Carry out a slash command. Return the model and default to use next."""
+    command, _, argument = text.partition(" ")
+    command, argument = command.lower(), argument.strip()
+
+    if command == "/model":
+        chosen = argument or choose_model(transport).strip()
+        if not chosen:
+            print(f"Model unchanged: {model}")
+        elif not MODEL_ID.fullmatch(chosen):
+            print(f"Not a model ID like vendor/model: {chosen!r}", file=sys.stderr)
+        else:
+            model = chosen
+            print(f"Model: {model}")
+    elif command == "/default":
+        model = default
+        print(f"Model: {model} (default)")
+    elif command == "/assert-default":
+        try:
+            save_default_model(CONFIG_FILE, model)
+        except OSError as error:
+            print(f"Could not save the default model: {error}", file=sys.stderr)
+        else:
+            default = model
+            print(f"Default model for next sessions: {model}")
+    elif command == "/help":
+        for name, meaning in COMMANDS.items():
+            print(f"  {name}  {meaning}")
+    else:
+        print(f"Unknown command {command}. Type /help to see the commands.")
+    return model, default
 
 
 def handle_request(api_key, model, target, request, args, transport=None):
@@ -284,13 +325,19 @@ def main(argv=None, transport=None):
             return 2
 
     print(f"=== {NAME} ===")
-    chosen = args.model if args.model is not None else choose_model(transport)
+    saved = load_default_model(CONFIG_FILE)
+    if args.model is not None:
+        chosen = args.model
+    else:
+        chosen = saved or choose_model(transport)
     model = chosen.strip()
     if not model:
         print("No model chosen.", file=sys.stderr)
         return 2
+    # /default goes back to the saved default, or else to where this session began
+    default = saved or model
 
-    print(f"Model: {model}")
+    print(f"Model: {model}" + (" (default)" if model == saved else ""))
     print(f"Workspace: {workspace}")
     print(f"File: {args.file}")
 
@@ -302,7 +349,7 @@ def main(argv=None, transport=None):
     if check:
         return run_comparison(api_key, model, target, check, transport)
 
-    print("Type a request. To quit, type exit or press Enter on an empty line.")
+    print("Type a request, or /help for commands. To quit, type exit or press Enter.")
     while True:
         try:
             request = input("Request: ").strip()
@@ -311,5 +358,8 @@ def main(argv=None, transport=None):
             break
         if not request or request.lower() in EXIT_WORDS:
             break
+        if request.startswith("/"):
+            model, default = run_command(request, model, default, transport)
+            continue
         handle_request(api_key, model, target, request, args, transport)
     return 0
