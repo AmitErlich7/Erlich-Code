@@ -391,3 +391,46 @@ def test_without_your_files_the_built_in_sounds_play(speaker, own_sounds):
     sounds.win()
 
     assert [wav for _, wav in speaker.events] == [sounds.drums(), sounds.fanfare()]
+
+
+def make_wav_with_silence(path, silent, loud, rate=8000):
+    quiet = [0] * int(silent * rate)
+    sound = [9000] * int(loud * rate)
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(array.array("h", quiet + sound).tobytes())
+
+
+def test_a_clip_that_starts_with_silence_starts_at_its_first_sound(
+    speaker, own_sounds
+):
+    make_wav_with_silence(own_sounds / "drumroll.wav", silent=2.0, loud=1.0)
+
+    sounds.start_waiting()
+
+    seconds, samples = read(speaker.events[0][1])
+    assert seconds == pytest.approx(1.01, abs=0.02)  # the silence is gone
+    assert max(abs(s) for s in samples[:200]) > 5000  # it starts loud
+
+
+def test_the_cut_to_the_timer_counts_from_the_first_sound_not_the_silence(
+    speaker, own_sounds
+):
+    make_wav_with_silence(own_sounds / "drumroll.wav", silent=4.0, loud=9.0)
+
+    sounds.start_waiting()
+
+    seconds, _ = read(speaker.events[0][1])
+    assert seconds == 5.0  # five seconds of drums, not one second of drums
+
+
+def test_a_clip_of_only_silence_falls_back_to_the_built_in_sound(
+    speaker, own_sounds
+):
+    make_wav_with_silence(own_sounds / "drumroll.wav", silent=3.0, loud=0)
+
+    sounds.start_waiting()
+
+    assert speaker.events == [("play", sounds.drums())]

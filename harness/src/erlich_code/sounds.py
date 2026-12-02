@@ -14,6 +14,7 @@ import os
 import random
 import shutil
 import subprocess
+import sys
 import threading
 import wave
 from functools import cache
@@ -200,16 +201,41 @@ def player():
     return speaker
 
 
+QUIET = 600  # a 16-bit sample this small is silence (about -35 dB)
+
+
+def without_leading_silence(body, channels, width, rate):
+    """The sound from its first audible moment, so a clip that starts with
+    silence does not seem to lag. Only 16-bit sound is trimmed."""
+    if width != 2:
+        return body
+    samples = array.array("h")
+    samples.frombytes(body[: len(body) // 2 * 2])
+    if sys.byteorder == "big":
+        samples.byteswap()
+    for first in range(0, len(samples) - channels + 1, channels):
+        if max(abs(s) for s in samples[first : first + channels]) > QUIET:
+            start = max(0, first - int(0.01 * rate) * channels)  # keep the attack
+            trimmed = samples[start:]
+            if sys.byteorder == "big":
+                trimmed.byteswap()
+            return trimmed.tobytes()
+    return b""  # nothing but silence
+
+
 def custom(name, longest):
-    """The user's own WAV file from the config folder, cut to the longest time
-    allowed, or None if there is no usable file."""
+    """The user's own WAV file from the config folder, started at its first
+    audible moment and cut to the longest time allowed, or None if there is
+    no usable file."""
     try:
         data = (CUSTOM_FOLDER / f"{name}.wav").read_bytes()
         with wave.open(io.BytesIO(data)) as wav:
             channels, width, rate = wav.getnchannels(), wav.getsampwidth(), wav.getframerate()
-            body = wav.readframes(min(wav.getnframes(), int(longest * rate)))
+            body = wav.readframes(wav.getnframes())
     except (OSError, wave.Error, EOFError):
         return None
+    body = without_leading_silence(body, channels, width, rate)
+    body = body[: int(longest * rate) * channels * width]
     if not body:
         return None
     out = io.BytesIO()
