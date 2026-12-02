@@ -10,6 +10,7 @@ from dotenv import dotenv_values
 from erlich_code.agent import run_agent
 from erlich_code.compare import compare
 from erlich_code.config import load_default_model, save_default_model
+from erlich_code.images import IMAGE_MODEL, MAX_PROMPT_CHARS, generate_image, save_image
 from erlich_code.index import CodeIndex, OllamaEmbedder
 from erlich_code.lookup import QuestionsError, run_lookup
 from erlich_code import ui
@@ -34,6 +35,7 @@ COMMANDS = {
     "/model": "choose another model for the next requests (or /model <id>)",
     "/default": "go back to the default model",
     "/assert-default": "keep the current model as the default for next sessions",
+    "/image-generate": "make an image from a description, then return to this model",
     "/help": "show these commands",
 }
 
@@ -139,7 +141,33 @@ def choose_model(transport=None):
     return pick_model(models)
 
 
-def run_command(text, model, default, transport=None):
+def make_image(description, model, api_key, workspace, transport=None):
+    """Switch to the image model, make and save one image, then switch back."""
+    if not description:
+        print("Usage: /image-generate <what the image should show>")
+        return
+    if len(description) > MAX_PROMPT_CHARS:
+        print(f"The description is too long (over {MAX_PROMPT_CHARS} characters).")
+        return
+    print(f"Model: {IMAGE_MODEL} (image generation)")
+    try:
+        with ui.thinking("Generating the image..."):
+            picture = generate_image(api_key, IMAGE_MODEL, description, transport)
+        path = save_image(workspace, description, picture)
+    except OpenRouterError as error:
+        print(error, file=sys.stderr)
+    except OSError as error:
+        print(f"Could not save the image: {error}", file=sys.stderr)
+    else:
+        cost = "unavailable" if picture.cost is None else f"${picture.cost:.6f}"
+        print(f"Saved {path} ({len(picture.data)} bytes, {picture.seconds:.1f} s, cost {cost})")
+        if picture.note:
+            print(picture.note)
+    finally:
+        print(f"Model: {model} (back to the model you were using)")
+
+
+def run_command(text, model, default, transport=None, api_key=None, workspace=None):
     """Carry out a slash command. Return the model and default to use next."""
     command, _, argument = text.partition(" ")
     command, argument = command.lower(), argument.strip()
@@ -164,6 +192,8 @@ def run_command(text, model, default, transport=None):
         else:
             default = model
             print(f"Default model for next sessions: {model}")
+    elif command == "/image-generate":
+        make_image(argument, model, api_key, workspace, transport)
     elif command == "/help":
         for name, meaning in COMMANDS.items():
             print(f"  {name}  {meaning}")
@@ -358,7 +388,9 @@ def main(argv=None, transport=None):
         if not request or request.lower() in EXIT_WORDS:
             break
         if request.startswith("/"):
-            model, default = run_command(request, model, default, transport)
+            model, default = run_command(
+                request, model, default, transport, api_key, workspace
+            )
             continue
         handle_request(api_key, model, target, request, args, transport)
     return 0
