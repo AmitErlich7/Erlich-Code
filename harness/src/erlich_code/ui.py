@@ -98,9 +98,11 @@ def show_session(model, workspace, file, is_default):
     Console().print(Panel(body, border_style=ACCENT, expand=False, padding=(0, 2)))
 
 
-def command_keys():
+def command_keys(toggle=None):
     """Tab fills in the command; Enter on a highlighted command accepts it
-    instead of sending the line, so a second Enter runs it."""
+    instead of sending the line, so a second Enter runs it. Shift+Tab steps
+    back through the menu, or, with no menu open, calls toggle() to switch
+    between asking before each change and applying changes automatically."""
     keys = KeyBindings()
 
     @keys.add("tab")
@@ -112,9 +114,12 @@ def command_keys():
             buffer.start_completion(select_first=True)
 
     @keys.add("s-tab")
-    def previous_match(event):
+    def previous_match_or_toggle(event):
         if event.current_buffer.complete_state:
             event.current_buffer.complete_previous()
+        elif toggle is not None:
+            toggle()
+            event.app.invalidate()  # redraw the status line with the new mode
 
     @keys.add("enter", filter=has_completions & completion_is_selected)
     def accept_match(event):
@@ -123,13 +128,13 @@ def command_keys():
     return keys
 
 
-def build_session(commands, input=None, output=None, models=None):
+def build_session(commands, input=None, output=None, models=None, toggle=None):
     """The input line. input and output are for tests; None means the terminal."""
     return PromptSession(
         # Threaded, so loading the model list never freezes the typing
         completer=ThreadedCompleter(CommandCompleter(commands, models)),
         complete_while_typing=True,
-        key_bindings=command_keys(),
+        key_bindings=command_keys(toggle),
         style=STYLE,
         # Room below the line for the menu, even when it sits at the screen's bottom
         reserve_space_for_menu=8,
@@ -141,7 +146,7 @@ def build_session(commands, input=None, output=None, models=None):
 _session = None
 
 
-def read_request(commands, status, models=None):
+def read_request(commands, status, models=None, toggle=None):
     """Ask for the next request. Raises KeyboardInterrupt or EOFError as input() does.
 
     In a terminal the line sits between two rules, typing a slash opens a live
@@ -150,7 +155,7 @@ def read_request(commands, status, models=None):
     if not interactive():
         return input("Request: ")
     if _session is None:
-        _session = build_session(commands, models=models)
+        _session = build_session(commands, models=models, toggle=toggle)
     console = Console()
     console.rule(style="dim")
     return _session.prompt(

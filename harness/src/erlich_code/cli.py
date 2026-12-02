@@ -44,6 +44,7 @@ COMMANDS = {
     "/model": "switch model: type part of a name, or nothing to browse",
     "/default": "go back to the default model",
     "/assert-default": "keep the current model as the default for next sessions",
+    "/auto": "apply changes without asking, or ask again (Shift+Tab)",
     "/undo": "undo the last request's changes (/undo list shows them)",
     "/thinking": "show or hide the model's thinking and the full tool output",
     "/sound": "turn the drums and trumpet on or off",
@@ -100,7 +101,10 @@ def build_parser():
     parser.add_argument(
         "--auto",
         action="store_true",
-        help="Apply the model's diffs without asking. They are still shown.",
+        help=(
+            "Start in auto mode: apply the model's diffs without asking. They "
+            "are still shown. Shift+Tab or /auto switches the mode."
+        ),
     )
     parser.add_argument(
         "--max-calls",
@@ -222,9 +226,15 @@ def make_image(description, model, api_key, workspace, transport=None, history=N
         print(f"Model: {model} (back to the model you were using)")
 
 
+def auto_message(auto):
+    if auto:
+        return "Auto mode is on: changes are applied without asking. /undo reverts them."
+    return "Auto mode is off: you approve each change."
+
+
 def run_command(
     text, model, default, transport=None, api_key=None, workspace=None, catalog=None,
-    history=None,
+    history=None, args=None,
 ):
     """Carry out a slash command. Return the model and default to use next."""
     command, _, argument = text.partition(" ")
@@ -263,6 +273,9 @@ def run_command(
             print(f"The last sound did not play: {sounds.last_error}")
     elif command == "/image-generate":
         make_image(argument, model, api_key, workspace, transport, history)
+    elif command == "/auto" and args is not None:
+        args.auto = not args.auto
+        print(auto_message(args.auto))
     elif command == "/undo":
         if history is None:
             print("Nothing to undo.")
@@ -291,7 +304,7 @@ def handle_request(
     if in_project and not args.whole_file:
         tools = Tools(
             target.parent,
-            approver(args.auto),
+            approver(lambda: args.auto),
             lambda: run_tests(target.parent, args.test_timeout),
             CodeIndex(target.parent, OllamaEmbedder()),
             history,
@@ -371,13 +384,14 @@ def save_reply(target, reply):
     return True
 
 
-def approver(auto):
-    """The approval step: show the diff and, unless auto, ask the user."""
+def approver(is_auto):
+    """The approval step: show the diff and, unless auto mode is on, ask the user.
+    is_auto is asked each time, so switching the mode takes effect at once."""
 
     def approve(path, diff):
         ui.silence_drums()
         ui.show_diff(diff)
-        if auto:
+        if is_auto():
             return True
         try:
             answer = input(f"Apply this change to {path}? [y/N] ")
@@ -468,12 +482,17 @@ def main(argv=None, transport=None):
     history = UndoLog()
 
     def status():
-        return f"{model}  {ui.glyph('·', '-')}  {workspace.name}"
+        dot = ui.glyph("·", "-")
+        mode = "auto mode on" if args.auto else "ask before changes"
+        return f"{model}  {dot}  {workspace.name}  {dot}  {mode} (shift+tab)"
+
+    def toggle_auto():
+        args.auto = not args.auto
 
     print("Type a request, or /help for commands. To quit, type exit or press Enter.")
     while True:
         try:
-            request = ui.read_request(COMMANDS, status, catalog.get).strip()
+            request = ui.read_request(COMMANDS, status, catalog.get, toggle_auto).strip()
         except (KeyboardInterrupt, EOFError):
             print()
             break
@@ -482,7 +501,7 @@ def main(argv=None, transport=None):
         if request.startswith("/"):
             model, default = run_command(
                 request, model, default, transport, api_key, workspace, catalog,
-                history,
+                history, args,
             )
             continue
         history.begin(request)
