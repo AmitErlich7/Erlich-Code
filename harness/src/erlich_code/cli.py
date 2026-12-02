@@ -45,7 +45,7 @@ COMMANDS = {
     "/default": "go back to the default model",
     "/assert-default": "keep the current model as the default for next sessions",
     "/undo": "undo the last request's changes (/undo list shows them)",
-    "/thinking": "show or hide the model's thinking",
+    "/thinking": "show or hide the model's thinking and the full tool output",
     "/sound": "turn the drums and trumpet on or off",
     "/image-generate": "make an image from a description, then return to this model",
     "/help": "show these commands",
@@ -77,7 +77,10 @@ def build_parser():
     )
     parser.add_argument(
         "--model",
-        help="OpenRouter model ID. You pick from a list if omitted.",
+        help=(
+            "OpenRouter model ID. Without it, the default is used: the one kept "
+            f"with /assert-default, else {DEFAULT_MODEL}."
+        ),
     )
     parser.add_argument(
         "--workspace",

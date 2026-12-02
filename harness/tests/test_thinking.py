@@ -110,3 +110,64 @@ def test_reasoning_is_read_from_either_field_providers_use():
 def test_toggling_reports_the_new_state():
     assert ui.toggle_thoughts() is True
     assert ui.toggle_thoughts() is False
+
+
+EXPLORE = asks(
+    call("a", "list_files"),
+    call("b", "search_text", text="print"),
+    call("c", "read_lines", path="main.py", start="1", end="2"),
+    call("d", "read_file", path="main.py"),
+)
+ARROW = ui.glyph("↳", "->")
+
+
+def test_what_the_tools_found_is_summarised_in_one_line_each(session, capsys):
+    session.run(EXPLORE, DONE)
+
+    out = capsys.readouterr().out
+    assert f"Tool: list_files()\n  {ARROW} 1 file\n" in out
+    assert f"  {ARROW} 1 match\n" in out
+    assert f"  {ARROW} main.py lines 1-2 of 2\n" in out
+    assert f"  {ARROW} 2 lines\n" in out
+    # Not the contents themselves
+    assert "main.py (2 lines)" not in out
+    assert "main.py:2: print(a)" not in out
+    assert "1: a = 1" not in out
+
+
+def test_the_thinking_command_also_shows_the_full_tool_output(session, capsys):
+    session.run(EXPLORE, DONE, requests=("/thinking", "look around"))
+
+    out = capsys.readouterr().out
+    assert "main.py (2 lines)" in out
+    assert "main.py:2: print(a)" in out
+    assert "1: a = 1" in out
+    assert ARROW not in out
+
+
+def test_errors_and_declined_changes_are_always_shown_in_full(session, capsys):
+    bad = asks(call("e", "read_file", path="nothing.py"))
+
+    session.run(bad, READ, APPLY, DONE, answers=["n"])
+
+    out = capsys.readouterr().out
+    assert "Error: There is no file called nothing.py." in out
+    assert "The user declined the change to main.py." in out
+
+
+def test_the_diff_and_the_test_results_are_not_hidden(session, capsys):
+    session.run(READ, APPLY, DONE)
+
+    out = capsys.readouterr().out
+    assert "-a = 1\n+a = 2\n" in out
+    assert "Test command:" in out and "Tests: 1 passed" in out
+
+
+def test_summaries_for_empty_results():
+    from erlich_code.agent import summarize
+
+    assert summarize("search_text", "No matches for 'x'.") == "no matches"
+    assert summarize("search_text", "a.py:1: x\n... and 5 more.") == "1 match"
+    assert summarize("list_files", "The workspace has no files yet.") == "no files"
+    assert summarize("semantic_search", "a:1-2 f\nb:3-4 g") == "2 results"
+    assert summarize("something_new", "first line\nsecond") == "first line"

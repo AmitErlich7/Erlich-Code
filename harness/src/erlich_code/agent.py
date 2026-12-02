@@ -47,6 +47,27 @@ def describe(name, arguments):
     return f"Tool: {name}({shown})"
 
 
+def summarize(name, result):
+    """What a tool found, in a few words, for the default compact display."""
+    lines = result.splitlines()
+    if name == "list_files":
+        if result.startswith("The workspace has no files"):
+            return "no files"
+        return f"{len(lines)} file" + ("" if len(lines) == 1 else "s")
+    if name == "search_text":
+        if result.startswith("No matches"):
+            return "no matches"
+        hits = [line for line in lines if not line.startswith("...")]
+        return f"{len(hits)} match" + ("" if len(hits) == 1 else "es")
+    if name == "semantic_search":
+        return f"{len(lines)} result" + ("" if len(lines) == 1 else "s")
+    if name == "read_file":
+        return f"{len(lines)} line" + ("" if len(lines) == 1 else "s")
+    if name == "read_lines" and lines:
+        return lines[0].rstrip(":")
+    return (lines[0] if lines else "done")[:80]
+
+
 def converse(api_key, model, messages, tools, max_calls, trace, transport):
     """Run the loop. Return (calls made, changes applied, why it stopped)."""
     calls = changes = 0
@@ -96,8 +117,12 @@ def converse(api_key, model, messages, tools, max_calls, trace, transport):
                     f"Sent to the model: exit status {tools.report.exit_code} "
                     "and the test output."
                 )
-            elif name != "read_file" or result.startswith("Error:"):
+            elif result.startswith("Error:") or name == "apply_diff" or ui.thoughts_visible:
+                # Errors and declined changes always show; everything a tool
+                # returned shows once the user asks for the details
                 print(result)
+            else:
+                print(f"  {ui.glyph('↳', '->')} {summarize(name, result)}")
             messages.append(
                 {"role": "tool", "tool_call_id": call_id, "content": result}
             )
