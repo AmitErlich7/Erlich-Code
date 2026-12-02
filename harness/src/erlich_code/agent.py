@@ -64,7 +64,12 @@ def converse(api_key, model, messages, tools, max_calls, trace, transport):
             return calls, changes, "a model call failed"
         span = trace.model_call(started, messages, reply=reply)
         print(f"Model call {calls}: {reply.summary()}")
-        if reply.text:
+        # Text beside tool calls is the model thinking aloud; text without them
+        # is its answer, which is always shown
+        ui.show_thoughts(
+            reply.reasoning.strip(), reply.text.strip() if reply.tool_calls else ""
+        )
+        if reply.text and not reply.tool_calls:
             print(reply.text)
 
         if not reply.tool_calls:

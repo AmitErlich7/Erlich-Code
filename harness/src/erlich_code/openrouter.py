@@ -26,6 +26,8 @@ class Reply:
     # The model's message as received, and any tool calls it asked for
     message: dict | None = None
     tool_calls: tuple = ()
+    # What the model reasoned before answering, when the provider sends it
+    reasoning: str = ""
 
     def summary(self):
         if self.output_tokens is None:
@@ -84,7 +86,14 @@ def send(api_key, model, messages, transport=None, tools=None):
     usage = body.get("usage")
     if not isinstance(usage, dict):
         usage = {}
+    reasoning = ""
+    if isinstance(message, dict):
+        for key in ("reasoning", "reasoning_content"):
+            if isinstance(message.get(key), str):
+                reasoning = message[key]
+                break
     return Reply(
+        reasoning=reasoning,
         text=content or "",
         message=message,
         tool_calls=tuple(tool_calls),

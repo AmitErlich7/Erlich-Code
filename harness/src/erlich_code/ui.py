@@ -188,6 +188,43 @@ def silence_drums():
     sounds.stop()
 
 
+thoughts_visible = False  # the model's thinking is hidden until asked for
+hint_shown = False
+
+
+def toggle_thoughts():
+    """Show or hide the model's thinking. Return whether it is now shown."""
+    global thoughts_visible
+    thoughts_visible = not thoughts_visible
+    return thoughts_visible
+
+
+def show_thoughts(reasoning, narration):
+    """What the model thought or said on the way, when the user asked to see it.
+    When it is hidden, one hint says how to show it."""
+    global hint_shown
+    if not (reasoning or narration):
+        return
+    if not thoughts_visible:
+        if not hint_shown:
+            hint_shown = True
+            note = "Thinking hidden. Type /thinking to show it."
+            if interactive():
+                Console().print(Text(note, style="dim italic"))
+            else:
+                print(note)
+        return
+    for kind, text in (("Thinking", reasoning), ("Note", narration)):
+        if not text:
+            continue
+        if interactive():
+            console = Console()
+            console.print(Text(f"{glyph('✻', '*')} {kind}", style=f"dim {ACCENT}"))
+            console.print(Text(text, style="dim italic"))
+        else:
+            print(f"{kind}: {text}")
+
+
 def celebrate():
     """The trumpet fanfare, when there is a person to hear it."""
     if interactive():

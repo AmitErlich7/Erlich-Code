@@ -43,6 +43,7 @@ COMMANDS = {
     "/model": "switch model: type part of a name, or nothing to browse",
     "/default": "go back to the default model",
     "/assert-default": "keep the current model as the default for next sessions",
+    "/thinking": "show or hide the model's thinking",
     "/sound": "turn the drums and trumpet on or off",
     "/image-generate": "make an image from a description, then return to this model",
     "/help": "show these commands",
@@ -242,6 +243,9 @@ def run_command(
         else:
             default = model
             print(f"Default model for next sessions: {model}")
+    elif command == "/thinking":
+        shown = ui.toggle_thoughts()
+        print("Thinking is " + ("shown" if shown else "hidden"))
     elif command == "/sound":
         sounds.set_enabled(not sounds.enabled)
         print("Sound is " + ("on" if sounds.enabled else "off"))

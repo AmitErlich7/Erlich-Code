@@ -43,10 +43,13 @@ class Session:
         self.sent = []
         self.prompts = []
 
-    def run(self, *replies, extra=(), answers=("y",), on_approval=None):
+    def run(
+        self, *replies, extra=(), answers=("y",), on_approval=None,
+        requests=("make a two",),
+    ):
         replies = iter(replies)
         answers = iter(answers)
-        requests = iter(["make a two"])
+        requests = iter(requests)
 
         def handle(request):
             self.sent.append(json.loads(request.content))

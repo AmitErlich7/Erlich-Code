@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from erlich_code import cli
+from erlich_code import cli, ui
 
 
 @pytest.fixture(autouse=True)
@@ -12,6 +12,9 @@ def fake_key(monkeypatch, tmp_path):
     monkeypatch.delenv("RESPAN_API_KEY", raising=False)
     monkeypatch.setattr(cli, "ENV_FILE", tmp_path / "test.env")
     # Tests must never read or change the real saved default model
+    # Each test starts with the model's thinking hidden and the hint not yet shown
+    monkeypatch.setattr(ui, "thoughts_visible", False)
+    monkeypatch.setattr(ui, "hint_shown", False)
     monkeypatch.setattr(cli, "CONFIG_FILE", tmp_path / "config" / "config.json")
 
 
