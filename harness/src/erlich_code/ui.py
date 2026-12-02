@@ -18,6 +18,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
+from erlich_code import sounds
 from erlich_code.picker import search_models
 
 ACCENT = "#d97757"
@@ -168,6 +169,29 @@ def thinking(label):
         f"[{ACCENT}]{label}[/]", spinner=glyph("⠋", "") and "dots" or "line"
     ):
         yield
+
+
+@contextmanager
+def waiting_for_answer():
+    """Drums from the moment a request is fired until it is answered, at most
+    five seconds. Once, for the whole request, not for each model call."""
+    if interactive():
+        sounds.start_waiting()
+    try:
+        yield
+    finally:
+        sounds.stop()  # the drums only; a trumpet that has begun plays on
+
+
+def silence_drums():
+    """Quiet, for example while the user decides on a change."""
+    sounds.stop()
+
+
+def celebrate():
+    """The trumpet fanfare, when there is a person to hear it."""
+    if interactive():
+        sounds.win()
 
 
 def show_diff(diff):

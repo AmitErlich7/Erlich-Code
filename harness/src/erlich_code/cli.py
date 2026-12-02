@@ -13,7 +13,7 @@ from erlich_code.config import load_default_model, save_default_model
 from erlich_code.images import IMAGE_MODEL, MAX_PROMPT_CHARS, generate_image, save_image
 from erlich_code.index import CodeIndex, OllamaEmbedder
 from erlich_code.lookup import QuestionsError, run_lookup
-from erlich_code import ui
+from erlich_code import sounds, ui
 from erlich_code.files import extract_code, is_plain_python_name, write_file
 from erlich_code.openrouter import OpenRouterError, list_models, send
 from erlich_code.picker import (
@@ -43,6 +43,7 @@ COMMANDS = {
     "/model": "switch model: type part of a name, or nothing to browse",
     "/default": "go back to the default model",
     "/assert-default": "keep the current model as the default for next sessions",
+    "/sound": "turn the drums and trumpet on or off",
     "/image-generate": "make an image from a description, then return to this model",
     "/help": "show these commands",
 }
@@ -100,6 +101,11 @@ def build_parser():
         type=positive_int,
         default=DEFAULT_MAX_CALLS,
         help=f"Most model calls per request (default: {DEFAULT_MAX_CALLS}).",
+    )
+    parser.add_argument(
+        "--mute",
+        action="store_true",
+        help="No drums while waiting and no trumpet when a model answers.",
     )
     parser.add_argument(
         "--test",
@@ -189,7 +195,7 @@ def make_image(description, model, api_key, workspace, transport=None):
         return
     print(f"Model: {IMAGE_MODEL} (image generation)")
     try:
-        with ui.thinking("Generating the image..."):
+        with ui.waiting_for_answer(), ui.thinking("Generating the image..."):
             picture = generate_image(api_key, IMAGE_MODEL, description, transport)
         path = save_image(workspace, description, picture)
     except OpenRouterError as error:
@@ -201,6 +207,7 @@ def make_image(description, model, api_key, workspace, transport=None):
         print(f"Saved {path} ({len(picture.data)} bytes, {picture.seconds:.1f} s, cost {cost})")
         if picture.note:
             print(picture.note)
+        ui.celebrate()
     finally:
         print(f"Model: {model} (back to the model you were using)")
 
@@ -235,6 +242,11 @@ def run_command(
         else:
             default = model
             print(f"Default model for next sessions: {model}")
+    elif command == "/sound":
+        sounds.set_enabled(not sounds.enabled)
+        print("Sound is " + ("on" if sounds.enabled else "off"))
+        if sounds.last_error:
+            print(f"The last sound did not play: {sounds.last_error}")
     elif command == "/image-generate":
         make_image(argument, model, api_key, workspace, transport)
     elif command == "/help":
@@ -281,12 +293,14 @@ def handle_request(api_key, model, target, request, args, transport=None):
 
     messages = build_messages(target.name, current, request, use_diff=False)
     try:
-        reply = send(api_key, model, messages, transport=transport)
+        with ui.thinking(f"Calling {model}..."):
+            reply = send(api_key, model, messages, transport=transport)
     except OpenRouterError as error:
         print(error, file=sys.stderr)
         return
 
     print(f"Model call: {reply.summary()}")
+    ui.celebrate()
     if save_reply(target, reply.text) and (target.parent / "tests").is_dir():
         report = run_tests(target.parent, args.test_timeout)
         print(report.text())
@@ -331,6 +345,7 @@ def approver(auto):
     """The approval step: show the diff and, unless auto, ask the user."""
 
     def approve(path, diff):
+        ui.silence_drums()
         ui.show_diff(diff)
         if auto:
             return True
@@ -399,6 +414,7 @@ def main(argv=None, transport=None):
             print(problem, file=sys.stderr)
             return 2
 
+    sounds.set_enabled(not args.mute)
     ui.show_title(NAME)
     # The default is the one kept with /assert-default, else the built-in one.
     # The picker opens only when asked for, with /model.
@@ -437,5 +453,6 @@ def main(argv=None, transport=None):
                 request, model, default, transport, api_key, workspace, catalog
             )
             continue
-        handle_request(api_key, model, target, request, args, transport)
+        with ui.waiting_for_answer():
+            handle_request(api_key, model, target, request, args, transport)
     return 0
