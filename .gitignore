@@ -5,3 +5,4 @@ __pycache__/
 .env
 .erlich/
 demo/main.py
+assets/
