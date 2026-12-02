@@ -16,6 +16,9 @@ def main():
     except FileNotFoundError:
         print(f"File not found: {csv_path}", file=sys.stderr)
         sys.exit(1)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        sys.exit(1)
 
     lines = summary(*settle(paid)) if paid else no_expenses()
     print("\n".join(lines))
