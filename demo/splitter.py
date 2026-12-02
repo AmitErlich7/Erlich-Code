@@ -30,6 +30,8 @@ def main():
 
     n = len(persons)
     if n == 0:
+        print(f"Total: 0.00")
+        print("No expense")
         return
 
     total = sum(paid.values())
